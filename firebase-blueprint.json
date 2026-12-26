@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public discovery profile for Majlis members without PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Visible Arabic or Latin display name (1..50 chars)." },
+        "usernameTag": { "type": "string", "description": "Unique-style handle shown next to display name (2..30 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL (<= 500 chars)." },
+        "status": { "type": "string", "enum": ["online", "in_voice", "dnd", "offline"] },
+        "bio": { "type": "string", "description": "Optional short bio (<= 160 chars)." },
+        "activeMajlisId": { "type": "string", "description": "Optional active voice majlis ID." },
+        "activeChannelId": { "type": "string", "description": "Optional active voice channel ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "usernameTag", "status", "createdAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Private owner-only user record storing email and notification preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "ringtoneEnabled": { "type": "boolean" },
+        "backgroundCallListener": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "ringtoneEnabled", "backgroundCallListener", "createdAt", "updatedAt"]
+    },
+    "Majlis": {
+      "title": "Majlis",
+      "description": "Community server containing text channels and voice chat rooms.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "iconKey": { "type": "string", "enum": ["dome", "lantern", "mic", "coffee", "game", "star"] },
+        "memberUids": { "type": "array", "description": "Bounded array of member UIDs (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "inviteCode", "iconKey", "memberUids", "createdAt", "updatedAt"]
+    },
+    "MajlisInvite": {
+      "title": "MajlisInvite",
+      "description": "Direct get-only lookup document mapping invite code to a Majlis.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string" },
+        "majlisId": { "type": "string" },
+        "majlisName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "majlisId", "majlisName", "ownerId", "createdAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Text or voice channel belonging to a Majlis.",
+      "type": "object",
+      "properties": {
+        "majlisId": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["text", "voice"] },
+        "topic": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Denormalized bounded array of member UIDs (max 50)." },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["majlisId", "name", "kind", "memberUids", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message inside a Majlis text channel.",
+      "type": "object",
+      "properties": {
+        "majlisId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderPhoto": { "type": "string" },
+        "body": { "type": "string" },
+        "kind": { "type": "string", "enum": ["text", "call_log", "system"] },
+        "memberUids": { "type": "array", "description": "Denormalized bounded array of member UIDs (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["majlisId", "channelId", "senderId", "senderName", "body", "kind", "memberUids", "createdAt"]
+    },
+    "VoiceMember": {
+      "title": "VoiceMember",
+      "description": "Live voice room participant presence and audio activity meter.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "muted": { "type": "boolean" },
+        "deafened": { "type": "boolean" },
+        "speaking": { "type": "boolean" },
+        "audioLevel": { "type": "integer" },
+        "memberUids": { "type": "array", "description": "Denormalized bounded array of member UIDs (max 50)." },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "muted", "deafened", "speaking", "audioLevel", "memberUids", "joinedAt", "updatedAt"]
+    },
+    "DirectThread": {
+      "title": "DirectThread",
+      "description": "Direct 1-on-1 message thread between two members.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Exactly two sorted UIDs." },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantUids", "lastMessage", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Message inside a 1-on-1 direct message thread.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderPhoto": { "type": "string" },
+        "body": { "type": "string" },
+        "kind": { "type": "string", "enum": ["text", "call_log"] },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "senderId", "senderName", "body", "kind", "participantUids", "createdAt"]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "Real-time incoming/outgoing call signal used for outside-app ringing notifications.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerPhoto": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "calleePhoto": { "type": "string" },
+        "majlisId": { "type": "string" },
+        "channelId": { "type": "string" },
+        "channelName": { "type": "string" },
+        "kind": { "type": "string", "enum": ["direct", "voice_invite"] },
+        "status": { "type": "string", "enum": ["ringing", "answered", "declined", "ended", "missed"] },
+        "participantUids": { "type": "array", "description": "Exactly two UIDs: caller and callee." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "kind", "status", "participantUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public discovery profiles without PII."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Owner-only private user preferences and email."
+    },
+    "/majlises/{majlisId}": {
+      "schema": { "$ref": "#/entities/Majlis" },
+      "description": "Majlis servers/communities."
+    },
+    "/majlis_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/MajlisInvite" },
+      "description": "Get-only invite lookup table."
+    },
+    "/majlises/{majlisId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Text and voice channels inside a Majlis."
+    },
+    "/majlises/{majlisId}/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages inside a Majlis text channel."
+    },
+    "/majlises/{majlisId}/channels/{channelId}/voice_members/{userId}": {
+      "schema": { "$ref": "#/entities/VoiceMember" },
+      "description": "Active participants inside a Majlis voice room."
+    },
+    "/direct_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DirectThread" },
+      "description": "Direct message thread metadata."
+    },
+    "/direct_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Direct messages between two users."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "Real-time call signaling documents for ringing and answering calls."
+    }
+  }
+}

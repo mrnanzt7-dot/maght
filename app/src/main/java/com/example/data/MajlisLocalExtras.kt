@@ -1,0 +1,225 @@
+package com.example.data
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.edit
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class MajlisIconStyle(
+    val key: String,
+    val label: String,
+    val aliasClass: String
+) {
+    DEFAULT("default", "الأصلي", "com.example.IconDefault"),
+    PINE("pine", "صنوبري", "com.example.IconPine"),
+    AMBER("amber", "عنبري", "com.example.IconAmber"),
+    OBSIDIAN("obsidian", "أسود", "com.example.IconObsidian");
+
+    companion object {
+        fun fromKey(key: String?): MajlisIconStyle =
+            entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
+object AppIconManager {
+    fun applyIcon(context: Context, style: MajlisIconStyle) {
+        val pm = context.packageManager
+        MajlisIconStyle.entries.forEach { entry ->
+            val state = if (entry == style) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            pm.setComponentEnabledSetting(
+                ComponentName(context.packageName, entry.aliasClass),
+                state,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight device-local preferences for pinned favorite contacts,
+ * custom accent color preset, and selected launcher icon style.
+ */
+class FavoritesStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val _favorites = MutableStateFlow(loadSet())
+    val favorites: StateFlow<Set<String>> = _favorites.asStateFlow()
+
+    private val _accentKey = MutableStateFlow(prefs.getString(KEY_ACCENT, "pine") ?: "pine")
+    val accentKey: StateFlow<String> = _accentKey.asStateFlow()
+
+    private val _iconKey = MutableStateFlow(prefs.getString(KEY_ICON_STYLE, MajlisIconStyle.DEFAULT.key) ?: MajlisIconStyle.DEFAULT.key)
+    val iconKey: StateFlow<String> = _iconKey.asStateFlow()
+
+    private val _sortMode = MutableStateFlow(prefs.getString(KEY_SORT_MODE, "online") ?: "online")
+    val sortMode: StateFlow<String> = _sortMode.asStateFlow()
+
+    private val _themeMode = MutableStateFlow(prefs.getString(KEY_THEME_MODE, "dark") ?: "dark")
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _dataSaverMode = MutableStateFlow(prefs.getBoolean(KEY_DATA_SAVER, false))
+    val dataSaverMode: StateFlow<Boolean> = _dataSaverMode.asStateFlow()
+
+    private val _workUids = MutableStateFlow(prefs.getStringSet(KEY_WORK_UIDS, emptySet())?.toSet().orEmpty())
+    val workUids: StateFlow<Set<String>> = _workUids.asStateFlow()
+
+    private val _drafts = MutableStateFlow(loadStringMap(KEY_DRAFTS))
+    val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
+
+    private val _chatThemes = MutableStateFlow(loadStringMap(KEY_CHAT_THEMES))
+    val chatThemes: StateFlow<Map<String, String>> = _chatThemes.asStateFlow()
+
+    private val _nicknames = MutableStateFlow(loadStringMap(KEY_NICKNAMES))
+    val nicknames: StateFlow<Map<String, String>> = _nicknames.asStateFlow()
+
+    private fun loadSet(): Set<String> =
+        prefs.getStringSet(KEY_FAVORITE_UIDS, emptySet())?.toSet().orEmpty()
+
+    private fun loadStringMap(prefKey: String): Map<String, String> = runCatching {
+        val raw = prefs.getString(prefKey, null) ?: return emptyMap()
+        val obj = org.json.JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { k -> put(k, obj.optString(k, "")) }
+        }
+    }.getOrDefault(emptyMap())
+
+    private fun saveStringMap(prefKey: String, map: Map<String, String>) {
+        val obj = org.json.JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit { putString(prefKey, obj.toString()) }
+    }
+
+    fun toggle(userId: String) {
+        if (userId.isBlank()) return
+        val next = _favorites.value.toMutableSet()
+        if (!next.add(userId)) {
+            next.remove(userId)
+        }
+        prefs.edit { putStringSet(KEY_FAVORITE_UIDS, next) }
+        _favorites.value = next.toSet()
+    }
+
+    fun toggleWorkFolder(userId: String) {
+        if (userId.isBlank()) return
+        val next = _workUids.value.toMutableSet()
+        if (!next.add(userId)) next.remove(userId)
+        prefs.edit { putStringSet(KEY_WORK_UIDS, next) }
+        _workUids.value = next.toSet()
+    }
+
+    fun setDraft(chatKey: String, text: String) {
+        if (chatKey.isBlank()) return
+        val next = _drafts.value.toMutableMap()
+        if (text.isBlank()) next.remove(chatKey) else next[chatKey] = text.take(1500)
+        if (next == _drafts.value) return
+        saveStringMap(KEY_DRAFTS, next)
+        _drafts.value = next.toMap()
+    }
+
+    fun setChatTheme(chatKey: String, themeKey: String) {
+        if (chatKey.isBlank()) return
+        val next = _chatThemes.value.toMutableMap()
+        if (themeKey.isBlank() || themeKey == "default") next.remove(chatKey) else next[chatKey] = themeKey
+        saveStringMap(KEY_CHAT_THEMES, next)
+        _chatThemes.value = next.toMap()
+    }
+
+    fun setNickname(userId: String, nickname: String) {
+        if (userId.isBlank()) return
+        val clean = nickname.trim().take(40)
+        val next = _nicknames.value.toMutableMap()
+        if (clean.isBlank()) next.remove(userId) else next[userId] = clean
+        saveStringMap(KEY_NICKNAMES, next)
+        _nicknames.value = next.toMap()
+    }
+
+    fun setDataSaverMode(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_DATA_SAVER, enabled) }
+        _dataSaverMode.value = enabled
+    }
+
+    fun setAccent(key: String) {
+        prefs.edit { putString(KEY_ACCENT, key) }
+        _accentKey.value = key
+    }
+
+    fun setIconStyle(key: String) {
+        prefs.edit { putString(KEY_ICON_STYLE, key) }
+        _iconKey.value = key
+    }
+
+    fun setSortMode(mode: String) {
+        val safe = if (mode == "alpha") "alpha" else "online"
+        prefs.edit { putString(KEY_SORT_MODE, safe) }
+        _sortMode.value = safe
+    }
+
+    fun setThemeMode(mode: String) {
+        val safe = if (mode == "light") "light" else "dark"
+        prefs.edit { putString(KEY_THEME_MODE, safe) }
+        _themeMode.value = safe
+    }
+
+    private companion object {
+        const val PREFS_NAME = "majlis_local_prefs"
+        const val KEY_FAVORITE_UIDS = "favorite_contact_uids"
+        const val KEY_WORK_UIDS = "work_folder_uids"
+        const val KEY_DRAFTS = "chat_drafts_json"
+        const val KEY_CHAT_THEMES = "chat_themes_json"
+        const val KEY_NICKNAMES = "friend_nicknames_json"
+        const val KEY_DATA_SAVER = "data_saver_mode_enabled"
+        const val KEY_ACCENT = "accent_preset_key"
+        const val KEY_ICON_STYLE = "launcher_icon_style_key"
+        const val KEY_SORT_MODE = "contacts_sort_mode"
+        const val KEY_THEME_MODE = "app_theme_mode"
+    }
+}
+
+object ArabicTimeFormatter {
+    fun formatRelative(timestamp: Timestamp?): String {
+        val date = timestamp?.toDate() ?: return "الآن"
+        return formatRelativeMillis(date.time)
+    }
+
+    fun formatRelativeMillis(timeMillis: Long): String {
+        val now = System.currentTimeMillis()
+        val diffSec = ((now - timeMillis) / 1000L).coerceAtLeast(0L)
+        return when {
+            diffSec < 60L -> "الآن"
+            diffSec < 120L -> "منذ دقيقة"
+            diffSec < 3600L -> "منذ ${diffSec / 60L} د"
+            diffSec < 7200L -> "منذ ساعة"
+            diffSec < 86_400L -> {
+                val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMillis))
+                "اليوم $time"
+            }
+            diffSec < 172_800L -> {
+                val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMillis))
+                "أمس $time"
+            }
+            else -> SimpleDateFormat("dd/MM • HH:mm", Locale.getDefault()).format(Date(timeMillis))
+        }
+    }
+
+    fun formatDuration(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val hours = safe / 3600L
+        val minutes = (safe % 3600L) / 60L
+        val seconds = safe % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+}

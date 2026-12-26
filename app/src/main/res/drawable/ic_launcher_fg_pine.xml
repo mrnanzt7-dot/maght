@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal Majlis Dome + Sound Bars (Pine variant) -->
+    <path
+        android:fillColor="#5AD1B0"
+        android:pathData="M34,62 C34,47 43,36 54,32 C65,36 74,47 74,62 L74,70 C74,72.2 72.2,74 70,74 L38,74 C35.8,74 34,72.2 34,70 Z" />
+    <path
+        android:fillColor="#0E241E"
+        android:pathData="M44,54 L47.5,54 L47.5,64 L44,64 Z" />
+    <path
+        android:fillColor="#0E241E"
+        android:pathData="M52,47 L56,47 L56,67 L52,67 Z" />
+    <path
+        android:fillColor="#0E241E"
+        android:pathData="M60.5,54 L64,54 L64,64 L60.5,64 Z" />
+</vector>

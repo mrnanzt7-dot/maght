@@ -1,0 +1,6 @@
+{
+  "name": "مجلس",
+  "description": "تطبيق مجتمعات وغرف دردشة صوتية ونصية مع إشعارات المكالمات الواردة للرد خارج التطبيق.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
