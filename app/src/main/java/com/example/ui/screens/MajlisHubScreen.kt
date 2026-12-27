@@ -59,11 +59,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ActiveVoiceSession
 import com.example.data.Channel
 import com.example.data.Majlis
 import com.example.data.PublicProfile
 import com.example.data.UiState
+import com.example.ui.components.AvatarCircle
 import com.example.ui.components.CreateChannelDialog
 import com.example.ui.components.CreateMajlisDialog
 import com.example.ui.components.JoinMajlisDialog
@@ -100,7 +102,9 @@ fun MajlisHubScreen(
     onCreateChannel: (name: String, kind: String, topic: String, onSuccess: () -> Unit) -> Unit,
     onAddMember: (Majlis, PublicProfile) -> Unit = { _, _ -> },
     onRemoveMember: (Majlis, String) -> Unit = { _, _ -> },
-    onToggleAdmin: (Majlis, String, Boolean) -> Unit = { _, _, _ -> }
+    onToggleAdmin: (Majlis, String, Boolean) -> Unit = { _, _, _ -> },
+    myProfile: PublicProfile? = null,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val primary = MaterialTheme.colorScheme.primary
@@ -124,22 +128,37 @@ fun MajlisHubScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "الغرف",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "غرف صوتية وجماعات بسيطة",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenSettings)
+                    .testTag("rooms_avatar_settings_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                AvatarCircle(
+                    name = myProfile?.displayName ?: "م",
+                    photoUrl = myProfile?.photoUrl.orEmpty(),
+                    size = 38.dp,
+                    status = myProfile?.status
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "الغرف",
+                fontSize = 27.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("rooms_screen_title")
+            )
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface,

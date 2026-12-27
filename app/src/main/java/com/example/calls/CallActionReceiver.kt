@@ -40,13 +40,19 @@ class CallActionReceiver : BroadcastReceiver() {
             }
 
             MajlisNotificationHelper.ACTION_END_CALL -> {
+                WebRtcCallEngine.stopCall(context)
                 VoiceEvents.emitEndRequested()
                 ActiveVoiceService.stop(context)
                 MajlisNotificationHelper.cancelOngoingVoiceNotification(context)
             }
 
             MajlisNotificationHelper.ACTION_TOGGLE_MUTE -> {
-                val next = !VoiceAudioEngine.muted.value
+                val next = if (WebRtcCallEngine.activeCallId.value != null) {
+                    !WebRtcCallEngine.isMuted.value
+                } else {
+                    !VoiceAudioEngine.muted.value
+                }
+                WebRtcCallEngine.setMuted(next)
                 VoiceAudioEngine.setMuted(next)
                 VoiceEvents.emitMuteToggled(next)
             }

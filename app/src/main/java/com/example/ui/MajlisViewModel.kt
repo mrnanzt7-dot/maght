@@ -5,11 +5,13 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.calls.ActiveVoiceService
+import com.example.calls.CallAudioState
 import com.example.calls.CallMonitorService
 import com.example.calls.IncomingCallPayload
 import com.example.calls.MajlisNotificationHelper
 import com.example.calls.VoiceAudioEngine
 import com.example.calls.VoiceEvents
+import com.example.calls.WebRtcCallEngine
 import com.example.ai.AiChatMessage
 import com.example.ai.MajlisAiAssistant
 import com.example.data.ActiveVoiceSession
@@ -64,6 +66,7 @@ sealed interface ActiveRoute {
     data class VoiceRoom(val majlisId: String, val channelId: String) : ActiveRoute
     data class DirectChat(val otherUid: String) : ActiveRoute
     data class AiAssistant(val title: String = "مساعد مجلس الذكي") : ActiveRoute
+    data object ActiveCall : ActiveRoute
 }
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -71,14 +74,20 @@ class MajlisViewModel(
     private val repository: MajlisRepository,
     val currentUserId: String,
     private val currentFirebaseUser: FirebaseUser?,
-    private val favoritesStore: FavoritesStore? = null
+    private val favoritesStore: FavoritesStore? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
+
+    val callAudioState: StateFlow<CallAudioState> = WebRtcCallEngine.audioState
+    val callAudioDetail: StateFlow<String> = WebRtcCallEngine.audioDetail
+    val callMuted: StateFlow<Boolean> = WebRtcCallEngine.isMuted
+    val callSpeakerOn: StateFlow<Boolean> = WebRtcCallEngine.isSpeakerOn
 
     val favoriteUids: StateFlow<Set<String>> = favoritesStore?.favorites
         ?: MutableStateFlow(emptySet())
 
     val accentKey: StateFlow<String> = favoritesStore?.accentKey
-        ?: MutableStateFlow("pine")
+        ?: MutableStateFlow("blue")
 
     val iconKey: StateFlow<String> = favoritesStore?.iconKey
         ?: MutableStateFlow(MajlisIconStyle.DEFAULT.key)
@@ -462,8 +471,71 @@ class MajlisViewModel(
                 if (live == null || live.status != "ringing") {
                     ringTimeoutJob?.cancel()
                 }
+                val ctx = appContext
+                if (live != null && live.status == "answered" && live.kind == "direct") {
+                    if (ctx != null) {
+                        val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
+                        if (WebRtcCallEngine.activeCallId.value != live.id ||
+                            WebRtcCallEngine.audioState.value == CallAudioState.NO_MIC_PERMISSION
+                        ) {
+                            WebRtcCallEngine.startCall(
+                                context = ctx,
+                                db = repository.firestore,
+                                callId = live.id,
+                                myUid = currentUserId,
+                                isCaller = (live.callerId == currentUserId),
+                                participantUids = participants
+                            )
+                            if (WebRtcCallEngine.hasMicPermission(ctx)) {
+                                val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
+                                ActiveVoiceService.start(ctx, peerLabel.ifBlank { "مكالمة مجلس" })
+                            }
+                        }
+                    }
+                } else if (WebRtcCallEngine.activeCallId.value != null) {
+                    WebRtcCallEngine.stopCall(ctx)
+                    if (ctx != null && _activeVoice.value == null) {
+                        ActiveVoiceService.stop(ctx)
+                    }
+                }
+                if (live == null && _activeRoute.value is ActiveRoute.ActiveCall) {
+                    _activeRoute.value = ActiveRoute.Hub
+                }
             }
         }
+    }
+
+    fun retryCallAudioIfPermitted(context: Context) {
+        reconnectCallAudio(context, force = false)
+    }
+
+    fun reconnectCallAudio(context: Context, force: Boolean = true) {
+        val live = _activeCallBanner.value ?: return
+        if (live.status == "answered" && live.kind == "direct" && WebRtcCallEngine.hasMicPermission(context)) {
+            val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
+            WebRtcCallEngine.startCall(
+                context = context.applicationContext,
+                db = repository.firestore,
+                callId = live.id,
+                myUid = currentUserId,
+                isCaller = (live.callerId == currentUserId),
+                participantUids = participants,
+                forceReconnect = force
+            )
+            val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
+            ActiveVoiceService.start(context.applicationContext, peerLabel.ifBlank { "مكالمة مجلس" })
+        }
+    }
+
+    fun toggleCallMute() {
+        val next = !WebRtcCallEngine.isMuted.value
+        WebRtcCallEngine.setMuted(next)
+        VoiceAudioEngine.setMuted(next)
+    }
+
+    fun toggleCallSpeaker(context: Context) {
+        val next = !WebRtcCallEngine.isSpeakerOn.value
+        WebRtcCallEngine.setSpeakerphone(context.applicationContext, next)
     }
 
     private fun observeLiveMicMeters() {
@@ -563,6 +635,12 @@ class MajlisViewModel(
 
     fun openAiAssistant(title: String = "مساعد مجلس الذكي") {
         _activeRoute.value = ActiveRoute.AiAssistant(title)
+    }
+
+    fun openActiveCallScreen() {
+        if (_activeCallBanner.value != null) {
+            _activeRoute.value = ActiveRoute.ActiveCall
+        }
     }
 
     fun navigateBack() {
@@ -1061,7 +1139,6 @@ class MajlisViewModel(
         viewModelScope.launch {
             val res = repository.startCall(caller, callee, majlisId, channelId, channelName, kind)
             res.onSuccess { callId ->
-                _feedback.tryEmit("جاري الرنين على ${callee.displayName}...")
                 _selectedTab.value = MajlisTab.CALLS
                 scheduleOutgoingRingTimeout(callId, callee.displayName)
             }.onFailure {
@@ -1084,6 +1161,9 @@ class MajlisViewModel(
 
     fun answerCall(context: Context, call: CallSignal) {
         MajlisNotificationHelper.cancelIncomingCallNotification(context)
+        if (call.kind == "direct") {
+            _selectedTab.value = MajlisTab.CALLS
+        }
         viewModelScope.launch {
             repository.updateCallStatus(call.id, "answered")
             ActiveVoiceService.start(context, call.callerName.ifBlank { "مكالمة مجلس" })
@@ -1114,8 +1194,12 @@ class MajlisViewModel(
 
     fun endCall(context: Context, call: CallSignal) {
         ringTimeoutJob?.cancel()
+        WebRtcCallEngine.stopCall(context)
         ActiveVoiceService.stop(context)
         MajlisNotificationHelper.cancelIncomingCallNotification(context)
+        if (_activeRoute.value is ActiveRoute.ActiveCall) {
+            _activeRoute.value = ActiveRoute.Hub
+        }
         viewModelScope.launch {
             repository.updateCallStatus(call.id, "ended")
         }
@@ -1224,6 +1308,7 @@ class MajlisViewModel(
             }
             _activeVoice.value = null
         }
+        WebRtcCallEngine.stopCall(context)
         viewModelScope.launch { repository.updatePresence(false) }
         CallMonitorService.stop(context)
         MajlisNotificationHelper.cancelIncomingCallNotification(context)

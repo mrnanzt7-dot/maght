@@ -148,14 +148,15 @@ fun AvatarCircle(
             }
         }
         if (status != null && status != "offline") {
-            val dotSize = if (size >= 52.dp) 15.dp else 12.dp
+            val dotSize = if (size >= 52.dp) 16.dp else 12.dp
+            val ringPad = if (size >= 52.dp) 2.5.dp else 2.dp
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .size(dotSize)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.background)
-                    .padding(2.dp)
+                    .padding(ringPad)
                     .clip(CircleShape)
                     .background(statusColor(status))
             )

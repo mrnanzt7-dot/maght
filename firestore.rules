@@ -205,6 +205,7 @@ service cloud.firestore {
              data.participantUids[0] != data.participantUids[1] &&
              data.lastMessage is string && data.lastMessage.size() <= 200 &&
              data.lastSenderId is string && data.lastSenderId.size() >= 1 && data.lastSenderId.size() <= 128 &&
+             isValidOptionalString(data, 'lastMessageStatus', 16) &&
              isValidOptionalString(data, 'pinnedMessageId', 128) &&
              isValidOptionalString(data, 'pinnedMessageText', 240) &&
              isValidOptionalString(data, 'pinnedMessageSender', 50) &&
@@ -560,7 +561,7 @@ service cloud.firestore {
                        incoming().lastSenderId == request.auth.uid &&
                        incoming().keys().hasAll(['participantUids', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'participantUids', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt',
+                         'participantUids', 'lastMessage', 'lastSenderId', 'lastMessageStatus', 'createdAt', 'updatedAt',
                          'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender', 'disappearAfterSec',
                          'watchUrl', 'watchTitle', 'watchPlaying', 'watchPositionSec', 'watchUpdatedAtMillis', 'watchHostUid'
                        ]) &&
@@ -573,7 +574,10 @@ service cloud.firestore {
                        incoming().participantUids == existing().participantUids &&
                        incoming().createdAt == existing().createdAt && (
                          (incoming().lastSenderId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'lastMessageStatus', 'updatedAt'])) ||
+                         (incoming().lastSenderId != request.auth.uid &&
+                          incoming().lastMessageStatus == 'read' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageStatus'])) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly([
                            'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSender', 'disappearAfterSec',
                            'watchUrl', 'watchTitle', 'watchPlaying', 'watchPositionSec', 'watchUpdatedAtMillis', 'watchHostUid',
@@ -680,6 +684,74 @@ service cloud.firestore {
                        );
 
       allow delete: if false;
+
+      // WebRTC audio signaling (strictly participant-only SDP offer/answer & ICE candidates)
+      match /rtc_signals/{signalId} {
+        allow get: if isSignedIn() &&
+                      isValidId(callId) &&
+                      isValidId(signalId) &&
+                      (request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() &&
+                       (request.auth.uid in resource.data.participantUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(signalId) &&
+                         incoming().senderId == request.auth.uid &&
+                         (request.auth.uid in incoming().participantUids) &&
+                         incoming().participantUids is list &&
+                         incoming().participantUids.size() == 2 &&
+                         incoming().type in ['offer', 'answer', 'ice', 'relay'] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasOnly([
+                           'senderId', 'type', 'sdp', 'candidate', 'sdpMid', 'sdpMLineIndex',
+                           'participantUids', 'createdAt'
+                         ]);
+
+        allow update, delete: if false;
+      }
+
+      // Automatic internet voice relay ring-buffer (4 compressed ADPCM slots per speaker)
+      match /audio_relay/{chunkId} {
+        allow get: if isSignedIn() &&
+                      isValidId(callId) &&
+                      isValidId(chunkId) &&
+                      (request.auth.uid in existing().participantUids);
+        allow list: if isSignedIn() &&
+                       (request.auth.uid in resource.data.participantUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(chunkId) &&
+                         incoming().senderId == request.auth.uid &&
+                         (request.auth.uid in incoming().participantUids) &&
+                         incoming().participantUids is list &&
+                         incoming().participantUids.size() == 2 &&
+                         incoming().seq is int && incoming().seq >= 0 &&
+                         incoming().pcm is string && incoming().pcm.size() <= 8000 &&
+                         incoming().sampleRate is int && incoming().sampleRate in [8000, 16000] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasOnly([
+                           'senderId', 'participantUids', 'seq', 'pcm', 'sampleRate', 'createdAt'
+                         ]);
+
+        allow update: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(chunkId) &&
+                         existing().senderId == request.auth.uid &&
+                         incoming().senderId == request.auth.uid &&
+                         (request.auth.uid in incoming().participantUids) &&
+                         incoming().participantUids == existing().participantUids &&
+                         incoming().seq is int && incoming().seq >= 0 &&
+                         incoming().pcm is string && incoming().pcm.size() <= 8000 &&
+                         incoming().sampleRate is int && incoming().sampleRate in [8000, 16000] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasOnly([
+                           'senderId', 'participantUids', 'seq', 'pcm', 'sampleRate', 'createdAt'
+                         ]);
+
+        allow delete: if false;
+      }
     }
   }
 }

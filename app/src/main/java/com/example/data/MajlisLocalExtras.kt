@@ -55,7 +55,7 @@ class FavoritesStore(context: Context) {
     private val _favorites = MutableStateFlow(loadSet())
     val favorites: StateFlow<Set<String>> = _favorites.asStateFlow()
 
-    private val _accentKey = MutableStateFlow(prefs.getString(KEY_ACCENT, "pine") ?: "pine")
+    private val _accentKey = MutableStateFlow(prefs.getString(KEY_ACCENT, "blue") ?: "blue")
     val accentKey: StateFlow<String> = _accentKey.asStateFlow()
 
     private val _iconKey = MutableStateFlow(prefs.getString(KEY_ICON_STYLE, MajlisIconStyle.DEFAULT.key) ?: MajlisIconStyle.DEFAULT.key)
@@ -178,7 +178,7 @@ class FavoritesStore(context: Context) {
         const val KEY_CHAT_THEMES = "chat_themes_json"
         const val KEY_NICKNAMES = "friend_nicknames_json"
         const val KEY_DATA_SAVER = "data_saver_mode_enabled"
-        const val KEY_ACCENT = "accent_preset_key"
+        const val KEY_ACCENT = "accent_preset_key_v2"
         const val KEY_ICON_STYLE = "launcher_icon_style_key"
         const val KEY_SORT_MODE = "contacts_sort_mode"
         const val KEY_THEME_MODE = "app_theme_mode"
@@ -209,6 +209,24 @@ object ArabicTimeFormatter {
             }
             else -> SimpleDateFormat("dd/MM • HH:mm", Locale.getDefault()).format(Date(timeMillis))
         }
+    }
+
+    fun formatShortTime(timestamp: Timestamp?): String {
+        val date = timestamp?.toDate() ?: return ""
+        val timeMillis = date.time
+        val nowCal = java.util.Calendar.getInstance()
+        val msgCal = java.util.Calendar.getInstance().apply { timeInMillis = timeMillis }
+        val sameDay = nowCal.get(java.util.Calendar.YEAR) == msgCal.get(java.util.Calendar.YEAR) &&
+            nowCal.get(java.util.Calendar.DAY_OF_YEAR) == msgCal.get(java.util.Calendar.DAY_OF_YEAR)
+        if (sameDay) {
+            return SimpleDateFormat("h:mm a", Locale("ar")).format(date)
+        }
+        val yesterdayCal = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val isYesterday = yesterdayCal.get(java.util.Calendar.YEAR) == msgCal.get(java.util.Calendar.YEAR) &&
+            yesterdayCal.get(java.util.Calendar.DAY_OF_YEAR) == msgCal.get(java.util.Calendar.DAY_OF_YEAR)
+        return if (isYesterday) "أمس" else SimpleDateFormat("d/M", Locale("ar")).format(date)
     }
 
     fun formatDuration(totalSeconds: Long): String {

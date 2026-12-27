@@ -93,7 +93,7 @@ import com.example.ui.theme.TextSecondary
 fun SettingsScreen(
     profile: PublicProfile?,
     privateUser: PrivateUser?,
-    currentAccentKey: String = MajlisAccentPreset.PINE.key,
+    currentAccentKey: String = MajlisAccentPreset.SLATE_BLUE.key,
     currentIconKey: String = MajlisIconStyle.DEFAULT.key,
     currentThemeMode: String = "dark",
     joinedRoomsCount: Int = 0,

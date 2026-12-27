@@ -56,8 +56,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,6 +94,7 @@ import com.example.ui.ActiveRoute
 import com.example.ui.MajlisTab
 import com.example.ui.MajlisViewModel
 import com.example.ui.components.VoiceMiniBar
+import com.example.ui.screens.ActiveCallFullScreen
 import com.example.ui.screens.AiAssistantSheetDialog
 import com.example.ui.screens.AppLockOverlay
 import com.example.ui.screens.AuthScreen
@@ -243,7 +246,8 @@ private fun AuthenticatedMajlisApp(
                     repository = MajlisRepository(db),
                     currentUserId = firebaseUser.uid,
                     currentFirebaseUser = firebaseUser,
-                    favoritesStore = favoritesStore
+                    favoritesStore = favoritesStore,
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -310,20 +314,71 @@ private fun AuthenticatedMajlisApp(
     val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     val chatThemes by viewModel.chatThemes.collectAsStateWithLifecycle()
     val nicknames by viewModel.nicknames.collectAsStateWithLifecycle()
+    val callAudioState by viewModel.callAudioState.collectAsStateWithLifecycle()
+    val callAudioDetail by viewModel.callAudioDetail.collectAsStateWithLifecycle()
+    val callMuted by viewModel.callMuted.collectAsStateWithLifecycle()
+    val callSpeakerOn by viewModel.callSpeakerOn.collectAsStateWithLifecycle()
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    var hasMicPermission by remember { mutableStateOf(com.example.calls.WebRtcCallEngine.hasMicPermission(context)) }
+
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val notifGranted = results[Manifest.permission.POST_NOTIFICATIONS]
+            ?: MajlisNotificationHelper.hasNotificationPermission(context)
+        if (notifGranted) {
             CallMonitorService.start(context)
+        }
+        val micGranted = results[Manifest.permission.RECORD_AUDIO]
+            ?: com.example.calls.WebRtcCallEngine.hasMicPermission(context)
+        hasMicPermission = micGranted
+        if (micGranted) {
+            viewModel.retryCallAudioIfPermitted(context)
+        } else {
+            viewModel.emitFeedback("يرجى السماح بصلاحية الميكروفون للتحدث أثناء المكالمات")
         }
     }
 
+    val micOnlyPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        if (granted) {
+            viewModel.retryCallAudioIfPermitted(context)
+            viewModel.emitFeedback("تم تفعيل الميكروفون بنجاح!")
+        } else {
+            viewModel.emitFeedback("لا يمكن سماع صوتك بدون السماح بصلاحية الميكروفون")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val permObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = com.example.calls.WebRtcCallEngine.hasMicPermission(context)
+                if (granted && !hasMicPermission) {
+                    viewModel.retryCallAudioIfPermitted(context)
+                }
+                hasMicPermission = granted
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(permObserver)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(permObserver) }
+    }
+
     LaunchedEffect(Unit) {
-        if (MajlisNotificationHelper.hasNotificationPermission(context)) {
+        val toRequest = mutableListOf<String>()
+        if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+            toRequest.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !MajlisNotificationHelper.hasNotificationPermission(context)
+        ) {
+            toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (MajlisNotificationHelper.hasNotificationPermission(context)) {
             CallMonitorService.start(context)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (toRequest.isNotEmpty()) {
+            startupPermissionsLauncher.launch(toRequest.toTypedArray())
         }
     }
 
@@ -335,6 +390,9 @@ private fun AuthenticatedMajlisApp(
 
     LaunchedEffect(viewModel) {
         VoiceEvents.answerCall.collect { payload ->
+            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
             viewModel.handleIncomingAnswerPayload(context, payload)
         }
     }
@@ -358,12 +416,12 @@ private fun AuthenticatedMajlisApp(
     val voiceChannels = allChannels.filter { it.kind == "voice" }
     val allThreads = (threadsState as? UiState.Success)?.data.orEmpty()
     val unreadThreadsCount = allThreads.count {
-        it.lastSenderId.isNotBlank() && it.lastSenderId != firebaseUser.uid
+        it.lastSenderId.isNotBlank() && it.lastSenderId != firebaseUser.uid && it.lastMessageStatus != "read"
     }
     val contactsCount = allProfiles.count { it.userId != firebaseUser.uid }
     val privateUser = (privateUserState as? UiState.Success)?.data
 
-    val isVoiceRoomOpen = activeRoute is ActiveRoute.VoiceRoom
+    val isVoiceRoomOpen = activeRoute is ActiveRoute.VoiceRoom || activeRoute is ActiveRoute.ActiveCall
     val cs = MaterialTheme.colorScheme
     val primary = cs.primary
     val primaryContainer = cs.primaryContainer
@@ -428,7 +486,7 @@ private fun AuthenticatedMajlisApp(
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = primary,
                                         selectedTextColor = primary,
-                                        indicatorColor = primaryContainer,
+                                        indicatorColor = Color.Transparent,
                                         unselectedIconColor = cs.onSurfaceVariant,
                                         unselectedTextColor = cs.onSurfaceVariant
                                     ),
@@ -488,7 +546,7 @@ private fun AuthenticatedMajlisApp(
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = primary,
                                     selectedTextColor = primary,
-                                    indicatorColor = primaryContainer,
+                                    indicatorColor = Color.Transparent,
                                     unselectedIconColor = cs.onSurfaceVariant,
                                     unselectedTextColor = cs.onSurfaceVariant
                                 ),
@@ -689,6 +747,37 @@ private fun AuthenticatedMajlisApp(
                             )
                         }
 
+                        is ActiveRoute.ActiveCall -> {
+                            val liveCall = activeCallBanner
+                            if (liveCall == null) {
+                                LaunchedEffect(Unit) { viewModel.navigateBack() }
+                            } else {
+                                val isIncoming = liveCall.calleeId == firebaseUser.uid
+                                val peerId = if (isIncoming) liveCall.callerId else liveCall.calleeId
+                                val peerPhotoUrl = allProfiles.firstOrNull { it.userId == peerId }?.photoUrl.orEmpty()
+                                ActiveCallFullScreen(
+                                    call = liveCall,
+                                    currentUserId = firebaseUser.uid,
+                                    peerPhotoUrl = peerPhotoUrl,
+                                    callAudioState = callAudioState,
+                                    callAudioDetail = callAudioDetail,
+                                    isMuted = callMuted,
+                                    isSpeakerOn = callSpeakerOn,
+                                    onMinimize = { viewModel.navigateBack() },
+                                    onToggleMute = { viewModel.toggleCallMute() },
+                                    onToggleSpeaker = { viewModel.toggleCallSpeaker(context) },
+                                    onVideoTap = {
+                                        viewModel.emitFeedback("مكالمات الفيديو قيد التطوير — الصوت يعمل الآن")
+                                    },
+                                    onReconnectAudio = { viewModel.reconnectCallAudio(context, force = true) },
+                                    onRequestMicPermission = {
+                                        micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    onEndCall = { viewModel.endCall(context, liveCall) }
+                                )
+                            }
+                        }
+
                         ActiveRoute.Hub -> {
                             Crossfade(
                                 targetState = selectedTab,
@@ -712,7 +801,9 @@ private fun AuthenticatedMajlisApp(
                                         onCreateChannel = { n, k, t, ok -> viewModel.createChannel(n, k, t, ok) },
                                         onAddMember = { m, p -> viewModel.addMajlisMember(m, p) },
                                         onRemoveMember = { m, uid -> viewModel.removeMajlisMember(m, uid) },
-                                        onToggleAdmin = { m, uid, makeAdmin -> viewModel.setMajlisAdmin(m, uid, makeAdmin) }
+                                        onToggleAdmin = { m, uid, makeAdmin -> viewModel.setMajlisAdmin(m, uid, makeAdmin) },
+                                        myProfile = myProfile,
+                                        onOpenSettings = { viewModel.selectTab(MajlisTab.SETTINGS) }
                                     )
 
                                     MajlisTab.MESSAGES -> DirectMessagesScreen(
@@ -745,6 +836,7 @@ private fun AuthenticatedMajlisApp(
                                         onAnswerCall = { call -> viewModel.answerCall(context, call) },
                                         onDeclineCall = { call -> viewModel.declineCall(context, call) },
                                         onEndCall = { call -> viewModel.endCall(context, call) },
+                                        onOpenActiveCallScreen = { viewModel.openActiveCallScreen() },
                                         onUpdateNote = { note ->
                                             val p = myProfile
                                             viewModel.updateProfile(
@@ -767,14 +859,51 @@ private fun AuthenticatedMajlisApp(
                                         profilesState = profilesState,
                                         callsState = callsState,
                                         favoriteUids = favoriteUids,
+                                        voiceChannels = voiceChannels,
+                                        activeVoiceChannelId = activeVoice?.channelId,
+                                        callAudioState = callAudioState,
+                                        callAudioDetail = callAudioDetail,
+                                        callMuted = callMuted,
+                                        callSpeakerOn = callSpeakerOn,
+                                        hasMicPermission = hasMicPermission,
                                         sortMode = sortMode,
                                         inviteCode = selectedMajlis?.inviteCode,
                                         majlisName = selectedMajlis?.name,
                                         onSortModeChange = { viewModel.setSortMode(it) },
-                                        onCallMember = { peer -> viewModel.startCall(peer) },
-                                        onAnswerCall = { call -> viewModel.answerCall(context, call) },
+                                        onCallMember = { peer ->
+                                            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            viewModel.startCall(peer)
+                                        },
+                                        onVideoCallMember = { peer ->
+                                            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            viewModel.startCall(peer)
+                                            viewModel.emitFeedback("تم بدء مكالمة صوتية (مكالمات الفيديو قيد التطوير)")
+                                        },
+                                        onOpenActiveCallScreen = { viewModel.openActiveCallScreen() },
+                                        onJoinVoiceChannel = { ch ->
+                                            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            selectedMajlis?.let { m -> viewModel.joinVoiceRoom(context, m, ch) }
+                                        },
+                                        onAnswerCall = { call ->
+                                            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            viewModel.answerCall(context, call)
+                                        },
                                         onDeclineCall = { call -> viewModel.declineCall(context, call) },
                                         onEndCall = { call -> viewModel.endCall(context, call) },
+                                        onToggleCallMute = { viewModel.toggleCallMute() },
+                                        onToggleCallSpeaker = { viewModel.toggleCallSpeaker(context) },
+                                        onReconnectCallAudio = { viewModel.reconnectCallAudio(context, force = true) },
+                                        onRequestMicPermission = {
+                                            micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        },
                                         onOpenChat = { uid -> viewModel.openDirectChat(uid) },
                                         onOpenRoomsTab = { viewModel.selectTab(MajlisTab.SERVERS) },
                                         onOpenSettings = { viewModel.selectTab(MajlisTab.SETTINGS) },

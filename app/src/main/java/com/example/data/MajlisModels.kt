@@ -164,6 +164,7 @@ data class DirectThread(
     val participantUids: List<String> = emptyList(),
     val lastMessage: String = "",
     val lastSenderId: String = "",
+    val lastMessageStatus: String = "",
     val pinnedMessageId: String = "",
     val pinnedMessageText: String = "",
     val pinnedMessageSender: String = "",
@@ -340,7 +341,7 @@ enum class ChatThemePreset(
 }
 
 object StatusLabels {
-    private const val ONLINE_FRESHNESS_MS = 95_000L
+    private const val ONLINE_FRESHNESS_MS = 300_000L
 
     fun isActivelyOnline(profile: PublicProfile?): Boolean {
         if (profile == null) return false

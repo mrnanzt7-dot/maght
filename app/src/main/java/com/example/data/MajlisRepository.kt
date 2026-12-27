@@ -34,6 +34,7 @@ class MajlisRepository(
     )
 
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    val firestore: FirebaseFirestore get() = db
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -95,7 +96,7 @@ class MajlisRepository(
                 "displayName" to displayName,
                 "usernameTag" to rawTag,
                 "status" to "online",
-                "bio" to "عضو في مجتمع مجلس",
+                "bio" to "",
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -773,12 +774,20 @@ class MajlisRepository(
     ) {
         if (messageIds.isEmpty()) return
         if (newStatus !in listOf("delivered", "read")) return
-        auth.currentUser?.uid ?: return
+        val uid = auth.currentUser?.uid ?: return
         runCatching {
+            val threadRef = db.collection("direct_threads").document(threadId)
             val batch = db.batch()
-            val col = db.collection("direct_threads").document(threadId).collection("messages")
+            val col = threadRef.collection("messages")
             messageIds.take(40).forEach { msgId ->
                 batch.update(col.document(msgId), "status", newStatus)
+            }
+            if (newStatus == "read") {
+                val snap = threadRef.get().await()
+                val lastSender = snap.getString("lastSenderId").orEmpty()
+                if (snap.exists() && lastSender.isNotBlank() && lastSender != uid) {
+                    batch.update(threadRef, "lastMessageStatus", "read")
+                }
             }
             batch.commit().await()
         }
@@ -1126,6 +1135,7 @@ class MajlisRepository(
                     "participantUids" to participants,
                     "lastMessage" to preview,
                     "lastSenderId" to uid,
+                    "lastMessageStatus" to "sent",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1135,6 +1145,7 @@ class MajlisRepository(
                 mapOf(
                     "lastMessage" to preview,
                     "lastSenderId" to uid,
+                    "lastMessageStatus" to "sent",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

@@ -22,18 +22,18 @@ enum class MajlisAccentPreset(
     val lightPrimary: Color,
     val lightContainer: Color
 ) {
+    SLATE_BLUE("blue", "أزرق", Color(0xFF0084FF), Color(0xFF0B2542), Color.White, Color(0xFF0084FF), Color(0xFFE3F2FF)),
     PINE("pine", "صنوبري", Color(0xFF2F9E84), Color(0xFF142E28), Color(0xFF061511), Color(0xFF1D7E67), Color(0xFFD6F2EB)),
     AMBER("amber", "عنبري", Color(0xFFD9954E), Color(0xFF2E2215), Color(0xFF1A1107), Color(0xFFB36A1F), Color(0xFFFBE9D4)),
-    SLATE_BLUE("blue", "نيلي", Color(0xFF5B9CF0), Color(0xFF15263D), Color(0xFF071324), Color(0xFF2D6CC7), Color(0xFFDCEAFE)),
     ROSE("rose", "عنّابي", Color(0xFFD96C83), Color(0xFF311920), Color(0xFF1A090E), Color(0xFFB43F5A), Color(0xFFFCE2E8));
 
     companion object {
         fun fromKey(key: String?): MajlisAccentPreset =
-            entries.firstOrNull { it.key == key } ?: PINE
+            entries.firstOrNull { it.key == key } ?: SLATE_BLUE
     }
 }
 
-val LocalMajlisAccent = staticCompositionLocalOf { MajlisAccentPreset.PINE }
+val LocalMajlisAccent = staticCompositionLocalOf { MajlisAccentPreset.SLATE_BLUE }
 val LocalMajlisDarkTheme = staticCompositionLocalOf { true }
 
 val MajlisShapes = Shapes(
@@ -46,7 +46,7 @@ val MajlisShapes = Shapes(
 @Composable
 fun MajlisTheme(
     darkTheme: Boolean = true,
-    accentPreset: MajlisAccentPreset = MajlisAccentPreset.PINE,
+    accentPreset: MajlisAccentPreset = MajlisAccentPreset.SLATE_BLUE,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) {

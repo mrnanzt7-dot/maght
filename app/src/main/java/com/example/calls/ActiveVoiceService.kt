@@ -53,7 +53,9 @@ class ActiveVoiceService : Service() {
             return START_NOT_STICKY
         }
 
-        VoiceAudioEngine.start(applicationContext, serviceScope)
+        if (WebRtcCallEngine.activeCallId.value == null) {
+            VoiceAudioEngine.start(applicationContext, serviceScope)
+        }
 
         serviceScope.launch {
             VoiceAudioEngine.muted.collectLatest { isMuted ->
@@ -69,7 +71,9 @@ class ActiveVoiceService : Service() {
     }
 
     override fun onDestroy() {
-        VoiceAudioEngine.stop(applicationContext)
+        if (WebRtcCallEngine.activeCallId.value == null) {
+            VoiceAudioEngine.stop(applicationContext)
+        }
         MajlisNotificationHelper.cancelOngoingVoiceNotification(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
