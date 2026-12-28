@@ -53,7 +53,7 @@ class ActiveVoiceService : Service() {
             return START_NOT_STICKY
         }
 
-        if (WebRtcCallEngine.activeCallId.value == null) {
+        if (WebRtcCallEngine.activeCallId.value == null && ZegoCallEngine.activeCallId.value == null) {
             VoiceAudioEngine.start(applicationContext, serviceScope)
         }
 
@@ -71,7 +71,7 @@ class ActiveVoiceService : Service() {
     }
 
     override fun onDestroy() {
-        if (WebRtcCallEngine.activeCallId.value == null) {
+        if (WebRtcCallEngine.activeCallId.value == null && ZegoCallEngine.activeCallId.value == null) {
             VoiceAudioEngine.stop(applicationContext)
         }
         MajlisNotificationHelper.cancelOngoingVoiceNotification(applicationContext)

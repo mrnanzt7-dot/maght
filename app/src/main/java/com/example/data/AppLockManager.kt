@@ -28,6 +28,11 @@ class AppLockManager(context: Context) {
     private val _isLocked = MutableStateFlow(_enabled.value)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    private val _isDecoyMode = MutableStateFlow(false)
+    val isDecoyMode: StateFlow<Boolean> = _isDecoyMode.asStateFlow()
+
+    fun hasDecoyPin(): Boolean = !prefs.getString(KEY_DECOY_HASH, null).isNullOrBlank()
+
     fun hasPin(): Boolean = !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
 
     fun enableWithPin(pin: String, useBiometric: Boolean = true): Boolean {
@@ -61,12 +66,41 @@ class AppLockManager(context: Context) {
         _isLocked.value = false
     }
 
+    fun setDecoyPin(pin: String): Boolean {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) return false
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val hash = hashPin(pin, salt)
+        prefs.edit {
+            putString(KEY_DECOY_SALT, salt)
+            putString(KEY_DECOY_HASH, hash)
+        }
+        return true
+    }
+
+    fun clearDecoyPin() {
+        prefs.edit {
+            remove(KEY_DECOY_SALT)
+            remove(KEY_DECOY_HASH)
+        }
+        _isDecoyMode.value = false
+    }
+
     fun verifyPin(pin: String): Boolean {
-        val salt = prefs.getString(KEY_PIN_SALT, null) ?: return false
-        val savedHash = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        val match = hashPin(pin, salt) == savedHash
-        if (match) _isLocked.value = false
-        return match
+        val salt = prefs.getString(KEY_PIN_SALT, null)
+        val savedHash = prefs.getString(KEY_PIN_HASH, null)
+        if (salt != null && savedHash != null && hashPin(pin, salt) == savedHash) {
+            _isDecoyMode.value = false
+            _isLocked.value = false
+            return true
+        }
+        val dSalt = prefs.getString(KEY_DECOY_SALT, null)
+        val dHash = prefs.getString(KEY_DECOY_HASH, null)
+        if (dSalt != null && dHash != null && hashPin(pin, dSalt) == dHash) {
+            _isDecoyMode.value = true
+            _isLocked.value = false
+            return true
+        }
+        return false
     }
 
     fun lockNow() {
@@ -76,6 +110,7 @@ class AppLockManager(context: Context) {
     }
 
     fun unlockAfterBiometric() {
+        _isDecoyMode.value = false
         _isLocked.value = false
     }
 
@@ -89,6 +124,8 @@ class AppLockManager(context: Context) {
         private const val KEY_ENABLED = "lock_enabled"
         private const val KEY_PIN_SALT = "lock_pin_salt"
         private const val KEY_PIN_HASH = "lock_pin_hash"
+        private const val KEY_DECOY_SALT = "lock_decoy_salt"
+        private const val KEY_DECOY_HASH = "lock_decoy_hash"
         private const val KEY_BIOMETRIC = "lock_biometric"
 
         fun canUseBiometric(context: Context): Boolean {

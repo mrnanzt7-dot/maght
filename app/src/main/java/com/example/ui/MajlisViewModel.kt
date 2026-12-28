@@ -12,10 +12,12 @@ import com.example.calls.MajlisNotificationHelper
 import com.example.calls.VoiceAudioEngine
 import com.example.calls.VoiceEvents
 import com.example.calls.WebRtcCallEngine
+import com.example.calls.ZegoCallEngine
 import com.example.ai.AiChatMessage
 import com.example.ai.MajlisAiAssistant
 import com.example.data.ActiveVoiceSession
 import com.example.data.AppIconManager
+import com.example.data.AppVersionConfig
 import com.example.data.BlockedUser
 import com.example.data.CallSignal
 import com.example.data.Channel
@@ -24,6 +26,8 @@ import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.EncodedMediaPayload
 import com.example.data.FavoritesStore
+import com.example.data.GlobalAnnouncement
+import com.example.data.LiveRemoteConfig
 import com.example.data.LocationAttachment
 import com.example.data.Majlis
 import com.example.data.MajlisIconStyle
@@ -31,9 +35,12 @@ import com.example.data.MajlisRepository
 import com.example.data.MessageReplyDraft
 import com.example.data.PrivateUser
 import com.example.data.PublicProfile
+import com.example.data.ScreenShareFrame
 import com.example.data.StoryItem
+import com.example.data.StoryViewer
 import com.example.data.UiState
 import com.example.data.VoiceMember
+import com.example.data.VoiceNotePlayer
 import com.example.data.directThreadId
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -51,6 +58,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -78,10 +86,36 @@ class MajlisViewModel(
     private val appContext: Context? = null
 ) : ViewModel() {
 
-    val callAudioState: StateFlow<CallAudioState> = WebRtcCallEngine.audioState
-    val callAudioDetail: StateFlow<String> = WebRtcCallEngine.audioDetail
-    val callMuted: StateFlow<Boolean> = WebRtcCallEngine.isMuted
-    val callSpeakerOn: StateFlow<Boolean> = WebRtcCallEngine.isSpeakerOn
+    val isZegoConfigured: Boolean
+        get() = ZegoCallEngine.isConfigured
+
+    private var pendingVideoForCallId: String? = null
+    private var optimisticCallId: String? = null
+    private var optimisticCallCreatedAt: Long = 0L
+
+    val callAudioState: StateFlow<CallAudioState> = if (ZegoCallEngine.isConfigured) {
+        ZegoCallEngine.audioState
+    } else {
+        WebRtcCallEngine.audioState
+    }
+    val callAudioDetail: StateFlow<String> = if (ZegoCallEngine.isConfigured) {
+        ZegoCallEngine.audioDetail
+    } else {
+        WebRtcCallEngine.audioDetail
+    }
+    val callMuted: StateFlow<Boolean> = if (ZegoCallEngine.isConfigured) {
+        ZegoCallEngine.isMuted
+    } else {
+        WebRtcCallEngine.isMuted
+    }
+    val callSpeakerOn: StateFlow<Boolean> = if (ZegoCallEngine.isConfigured) {
+        ZegoCallEngine.isSpeakerOn
+    } else {
+        WebRtcCallEngine.isSpeakerOn
+    }
+    val callVideoEnabled: StateFlow<Boolean> = ZegoCallEngine.isVideoEnabled
+    val callRemoteVideoActive: StateFlow<Boolean> = ZegoCallEngine.remoteVideoActive
+    val callRemoteStreamId: StateFlow<String?> = ZegoCallEngine.remoteStreamId
 
     val favoriteUids: StateFlow<Set<String>> = favoritesStore?.favorites
         ?: MutableStateFlow(emptySet())
@@ -112,6 +146,90 @@ class MajlisViewModel(
 
     val nicknames: StateFlow<Map<String, String>> = favoritesStore?.nicknames
         ?: MutableStateFlow(emptyMap())
+
+    val pinnedChatUids: StateFlow<Set<String>> = favoritesStore?.pinnedChatUids
+        ?: MutableStateFlow(emptySet())
+
+    val archivedUids: StateFlow<Set<String>> = favoritesStore?.archivedUids
+        ?: MutableStateFlow(emptySet())
+
+    val acceptedRequestUids: StateFlow<Set<String>> = favoritesStore?.acceptedRequestUids
+        ?: MutableStateFlow(emptySet())
+
+    val soundEffectsEnabled: StateFlow<Boolean> = favoritesStore?.soundEffectsEnabled
+        ?: MutableStateFlow(true)
+
+    val quietModeEnabled: StateFlow<Boolean> = favoritesStore?.quietModeEnabled
+        ?: MutableStateFlow(false)
+
+    val hideNotifPreview: StateFlow<Boolean> = favoritesStore?.hideNotifPreview
+        ?: MutableStateFlow(false)
+
+    val activityStatus: StateFlow<String> = favoritesStore?.activityStatus
+        ?: MutableStateFlow("")
+
+    val savedMessages: StateFlow<List<com.example.data.SavedNoteItem>> = favoritesStore?.savedMessages
+        ?: MutableStateFlow(emptyList())
+
+    fun togglePinChat(userId: String) {
+        val store = favoritesStore ?: return
+        val res = store.togglePinChat(userId)
+        _feedback.tryEmit(
+            when (res) {
+                true -> "تم تثبيت المحادثة في الأعلى"
+                false -> "تم إلغاء تثبيت المحادثة"
+                null -> "يمكنك تثبيت 3 محادثات كحد أقصى"
+            }
+        )
+    }
+
+    fun setArchived(userId: String, archived: Boolean) {
+        favoritesStore?.setArchived(userId, archived)
+        _feedback.tryEmit(if (archived) "تمت أرشفة المحادثة" else "تم استرجاع المحادثة من الأرشيف")
+    }
+
+    fun acceptMessageRequest(userId: String) {
+        favoritesStore?.acceptMessageRequest(userId)
+        _feedback.tryEmit("تم قبول طلب المراسلة")
+    }
+
+    fun declineMessageRequest(userId: String) {
+        favoritesStore?.setArchived(userId, true)
+        _feedback.tryEmit("تم نقل الطلب إلى الأرشيف")
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        favoritesStore?.setSoundEffectsEnabled(enabled)
+    }
+
+    fun setQuietModeEnabled(enabled: Boolean) {
+        favoritesStore?.setQuietModeEnabled(enabled)
+        viewModelScope.launch {
+            repository.updateActivityAndQuietMode(activityStatus.value, enabled)
+        }
+        _feedback.tryEmit(if (enabled) "تم تفعيل وضع الهدوء 🌙" else "تم إيقاف وضع الهدوء")
+    }
+
+    fun setHideNotifPreview(enabled: Boolean) {
+        favoritesStore?.setHideNotifPreview(enabled)
+    }
+
+    fun setActivityStatus(status: String) {
+        favoritesStore?.setActivityStatus(status)
+        viewModelScope.launch {
+            repository.updateActivityAndQuietMode(status, quietModeEnabled.value)
+        }
+        _feedback.tryEmit(if (status.isBlank()) "تم مسح حالة النشاط" else "تم تحديث حالتك: $status")
+    }
+
+    fun addSavedNote(text: String, sourceLabel: String = "") {
+        favoritesStore?.addSavedNote(text, sourceLabel)
+        _feedback.tryEmit("تم الحفظ في الرسائل المحفوظة")
+    }
+
+    fun removeSavedNote(noteId: String) {
+        favoritesStore?.removeSavedNote(noteId)
+    }
 
     fun setThemeMode(mode: String) {
         favoritesStore?.setThemeMode(mode)
@@ -271,6 +389,18 @@ class MajlisViewModel(
             else repository.observeVoiceMembers(pair.first, pair.second, currentUserId)
         }.toUiState("voiceMembers")
 
+    val activeScreenFramesState: StateFlow<UiState<List<ScreenShareFrame>>> =
+        combine(_activeRoute, _activeVoice) { route, session ->
+            when {
+                route is ActiveRoute.VoiceRoom -> route.majlisId to route.channelId
+                session != null -> session.majlisId to session.channelId
+                else -> null
+            }
+        }.flatMapLatest { pair ->
+            if (pair == null) flowOf(emptyList())
+            else repository.observeScreenFrames(pair.first, pair.second, currentUserId)
+        }.toUiState("screenFrames")
+
     val directThreadsState: StateFlow<UiState<List<DirectThread>>> =
         repository.observeDirectThreads(currentUserId).toUiState("directThreads")
 
@@ -368,12 +498,17 @@ class MajlisViewModel(
                 route to msgState
             }.collect { (route, msgState) ->
                 if (route is ActiveRoute.DirectChat && msgState is UiState.Success) {
-                    val tid = directThreadId(currentUserId, route.otherUid)
-                    val unreadIds = msgState.data
-                        .filter { it.senderId != currentUserId && it.status != "read" && it.id.isNotBlank() }
-                        .map { it.id }
-                    if (unreadIds.isNotEmpty()) {
-                        repository.markDirectMessagesStatus(tid, unreadIds, "read")
+                    val isAccepted = route.otherUid in acceptedRequestUids.value ||
+                        msgState.data.any { it.senderId == currentUserId } ||
+                        route.otherUid in favoriteUids.value
+                    if (isAccepted) {
+                        val tid = directThreadId(currentUserId, route.otherUid)
+                        val unreadIds = msgState.data
+                            .filter { it.senderId != currentUserId && it.status != "read" && it.id.isNotBlank() }
+                            .map { it.id }
+                        if (unreadIds.isNotEmpty()) {
+                            repository.markDirectMessagesStatus(tid, unreadIds, "read")
+                        }
                     }
                 }
             }
@@ -467,38 +602,71 @@ class MajlisViewModel(
             callsState.collect { state ->
                 val list = (state as? UiState.Success)?.data.orEmpty()
                 val live = list.firstOrNull { it.status == "ringing" || it.status == "answered" }
-                _activeCallBanner.value = live
+                if (live != null) {
+                    if (live.id == optimisticCallId) optimisticCallId = null
+                    _activeCallBanner.value = live
+                } else {
+                    val waitOptimistic = optimisticCallId != null &&
+                        (System.currentTimeMillis() - optimisticCallCreatedAt) < 4_500L
+                    if (!waitOptimistic) {
+                        optimisticCallId = null
+                        _activeCallBanner.value = null
+                    }
+                }
                 if (live == null || live.status != "ringing") {
-                    ringTimeoutJob?.cancel()
+                    if (optimisticCallId == null) ringTimeoutJob?.cancel()
                 }
                 val ctx = appContext
                 if (live != null && live.status == "answered" && live.kind == "direct") {
                     if (ctx != null) {
-                        val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
-                        if (WebRtcCallEngine.activeCallId.value != live.id ||
-                            WebRtcCallEngine.audioState.value == CallAudioState.NO_MIC_PERMISSION
-                        ) {
-                            WebRtcCallEngine.startCall(
-                                context = ctx,
-                                db = repository.firestore,
-                                callId = live.id,
-                                myUid = currentUserId,
-                                isCaller = (live.callerId == currentUserId),
-                                participantUids = participants
-                            )
-                            if (WebRtcCallEngine.hasMicPermission(ctx)) {
-                                val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
-                                ActiveVoiceService.start(ctx, peerLabel.ifBlank { "مكالمة مجلس" })
+                        val wantsVideo = (pendingVideoForCallId == live.id)
+                        if (ZegoCallEngine.isConfigured) {
+                            if (ZegoCallEngine.activeCallId.value != live.id ||
+                                ZegoCallEngine.audioState.value == CallAudioState.NO_MIC_PERMISSION
+                            ) {
+                                val myName = fallbackProfile().displayName
+                                ZegoCallEngine.startCall(
+                                    context = ctx,
+                                    callId = live.id,
+                                    myUid = currentUserId,
+                                    myName = myName,
+                                    enableVideo = wantsVideo
+                                )
+                                if (wantsVideo) pendingVideoForCallId = null
+                                if (ZegoCallEngine.hasMicPermission(ctx)) {
+                                    val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
+                                    ActiveVoiceService.start(ctx, peerLabel.ifBlank { "مكالمة مجلس" })
+                                }
+                            }
+                        } else {
+                            val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
+                            if (WebRtcCallEngine.activeCallId.value != live.id ||
+                                WebRtcCallEngine.audioState.value == CallAudioState.NO_MIC_PERMISSION
+                            ) {
+                                WebRtcCallEngine.startCall(
+                                    context = ctx,
+                                    db = repository.firestore,
+                                    callId = live.id,
+                                    myUid = currentUserId,
+                                    isCaller = (live.callerId == currentUserId),
+                                    participantUids = participants
+                                )
+                                if (WebRtcCallEngine.hasMicPermission(ctx)) {
+                                    val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
+                                    ActiveVoiceService.start(ctx, peerLabel.ifBlank { "مكالمة مجلس" })
+                                }
                             }
                         }
                     }
-                } else if (WebRtcCallEngine.activeCallId.value != null) {
+                } else if (WebRtcCallEngine.activeCallId.value != null || ZegoCallEngine.activeCallId.value != null) {
+                    pendingVideoForCallId = null
+                    ZegoCallEngine.stopCall()
                     WebRtcCallEngine.stopCall(ctx)
                     if (ctx != null && _activeVoice.value == null) {
                         ActiveVoiceService.stop(ctx)
                     }
                 }
-                if (live == null && _activeRoute.value is ActiveRoute.ActiveCall) {
+                if (live == null && optimisticCallId == null && _activeRoute.value is ActiveRoute.ActiveCall) {
                     _activeRoute.value = ActiveRoute.Hub
                 }
             }
@@ -512,30 +680,70 @@ class MajlisViewModel(
     fun reconnectCallAudio(context: Context, force: Boolean = true) {
         val live = _activeCallBanner.value ?: return
         if (live.status == "answered" && live.kind == "direct" && WebRtcCallEngine.hasMicPermission(context)) {
-            val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
-            WebRtcCallEngine.startCall(
-                context = context.applicationContext,
-                db = repository.firestore,
-                callId = live.id,
-                myUid = currentUserId,
-                isCaller = (live.callerId == currentUserId),
-                participantUids = participants,
-                forceReconnect = force
-            )
+            if (ZegoCallEngine.isConfigured) {
+                ZegoCallEngine.startCall(
+                    context = context.applicationContext,
+                    callId = live.id,
+                    myUid = currentUserId,
+                    myName = fallbackProfile().displayName,
+                    enableVideo = ZegoCallEngine.isVideoEnabled.value,
+                    forceReconnect = force
+                )
+            } else {
+                val participants = live.participantUids.ifEmpty { listOf(live.callerId, live.calleeId) }
+                WebRtcCallEngine.startCall(
+                    context = context.applicationContext,
+                    db = repository.firestore,
+                    callId = live.id,
+                    myUid = currentUserId,
+                    isCaller = (live.callerId == currentUserId),
+                    participantUids = participants,
+                    forceReconnect = force
+                )
+            }
             val peerLabel = if (live.callerId == currentUserId) live.calleeName else live.callerName
             ActiveVoiceService.start(context.applicationContext, peerLabel.ifBlank { "مكالمة مجلس" })
         }
     }
 
     fun toggleCallMute() {
-        val next = !WebRtcCallEngine.isMuted.value
+        val next = if (ZegoCallEngine.isConfigured) {
+            !ZegoCallEngine.isMuted.value
+        } else {
+            !WebRtcCallEngine.isMuted.value
+        }
+        ZegoCallEngine.setMuted(next)
         WebRtcCallEngine.setMuted(next)
         VoiceAudioEngine.setMuted(next)
     }
 
     fun toggleCallSpeaker(context: Context) {
-        val next = !WebRtcCallEngine.isSpeakerOn.value
-        WebRtcCallEngine.setSpeakerphone(context.applicationContext, next)
+        val next = if (ZegoCallEngine.isConfigured) {
+            !ZegoCallEngine.isSpeakerOn.value
+        } else {
+            !WebRtcCallEngine.isSpeakerOn.value
+        }
+        if (ZegoCallEngine.isConfigured) {
+            ZegoCallEngine.setSpeakerphone(next)
+        } else {
+            WebRtcCallEngine.setSpeakerphone(context.applicationContext, next)
+        }
+    }
+
+    fun toggleCallVideo(context: Context) {
+        if (!ZegoCallEngine.isConfigured) {
+            _feedback.tryEmit("أضف مفاتيح ZEGO_APP_ID و ZEGO_APP_SIGN في لوحة Secrets لتفعيل مكالمات الفيديو")
+            return
+        }
+        val next = !ZegoCallEngine.isVideoEnabled.value
+        val applied = ZegoCallEngine.setVideoEnabled(context.applicationContext, next)
+        if (!applied && next) {
+            _feedback.tryEmit("يرجى السماح بصلاحية الكاميرا لتشغيل الفيديو")
+        }
+    }
+
+    fun switchCallCamera() {
+        ZegoCallEngine.switchCamera()
     }
 
     private fun observeLiveMicMeters() {
@@ -622,6 +830,28 @@ class MajlisViewModel(
         _activeRoute.value = ActiveRoute.TextChannel(majlisId, channelId)
     }
 
+    fun openGroupChat(majlisId: String) {
+        _selectedMajlisId.value = majlisId
+        val cached = (channelsState.value as? UiState.Success)?.data.orEmpty()
+            .firstOrNull { it.majlisId == majlisId && it.kind == "text" }
+        if (cached != null) {
+            _activeRoute.value = ActiveRoute.TextChannel(majlisId, cached.id)
+            return
+        }
+        viewModelScope.launch {
+            val firstText = runCatching {
+                repository.observeChannels(majlisId, currentUserId)
+                    .firstOrNull { list -> list.any { it.kind == "text" } }
+                    ?.firstOrNull { it.kind == "text" }
+            }.getOrNull()
+            if (firstText != null) {
+                _activeRoute.value = ActiveRoute.TextChannel(majlisId, firstText.id)
+            } else {
+                _feedback.tryEmit("تعذر فتح محادثة المجموعة")
+            }
+        }
+    }
+
     fun openVoiceRoomScreen(majlisId: String, channelId: String) {
         _selectedMajlisId.value = majlisId
         _activeRoute.value = ActiveRoute.VoiceRoom(majlisId, channelId)
@@ -650,12 +880,86 @@ class MajlisViewModel(
 
     // --- Stories, Block & Report, Group Admins, AI Bot ---
 
-    fun publishStory(text: String, imageBase64: String, bgColorKey: String) {
+    fun publishStory(
+        text: String,
+        imageBase64: String,
+        bgColorKey: String,
+        videoBase64: String = "",
+        videoDurationSec: Long = 0L
+    ) {
         val profile = fallbackProfile()
         viewModelScope.launch {
-            repository.publishStory(profile, text, imageBase64, bgColorKey)
+            repository.publishStory(profile, text, imageBase64, bgColorKey, videoBase64, videoDurationSec)
                 .onSuccess { _feedback.tryEmit("تم نشر قصتك لمدة 24 ساعة") }
                 .onFailure { _feedback.tryEmit(it.localizedMessage ?: "تعذر نشر القصة") }
+        }
+    }
+
+    fun observeStoryViewers(storyId: String): Flow<List<StoryViewer>> =
+        if (storyId.isBlank() || currentUserId.isBlank()) flowOf(emptyList())
+        else repository.observeStoryViewers(storyId, currentUserId)
+
+    fun recordStoryView(story: StoryItem) {
+        if (story.userId == currentUserId || story.id.isBlank()) return
+        val viewer = fallbackProfile()
+        viewModelScope.launch {
+            repository.recordStoryView(story, viewer)
+        }
+    }
+
+    fun reactToStory(story: StoryItem, emoji: String) {
+        if (story.userId == currentUserId || story.id.isBlank()) return
+        val viewer = fallbackProfile()
+        viewModelScope.launch {
+            repository.reactToStory(story, viewer, emoji)
+            val preview = if (story.mediaType == "video") "تفاعل مع فيديو قصتك" else "تفاعل مع قصتك"
+            val thumb = story.imageBase64.takeIf { it.isNotBlank() }?.let {
+                EncodedMediaPayload(base64 = it, mime = "image/jpeg", name = "story.jpg")
+            }
+            repository.sendDirectMessage(
+                otherUid = story.userId,
+                senderProfile = viewer,
+                body = emoji,
+                kind = if (thumb != null) "image" else "text",
+                replyTo = MessageReplyDraft(
+                    messageId = story.id,
+                    senderName = story.authorName,
+                    preview = preview
+                ),
+                media = thumb
+            )
+        }
+    }
+
+    fun replyToStory(story: StoryItem, replyText: String) {
+        val clean = replyText.trim()
+        if (clean.isEmpty() || story.userId == currentUserId) return
+        val viewer = fallbackProfile()
+        viewModelScope.launch {
+            val preview = when {
+                story.mediaType == "video" -> "رد على فيديو قصتك"
+                story.text.isNotBlank() -> "رد على قصتك: ${story.text.take(40)}"
+                else -> "رد على قصتك"
+            }
+            val thumb = story.imageBase64.takeIf { it.isNotBlank() }?.let {
+                EncodedMediaPayload(base64 = it, mime = "image/jpeg", name = "story_reply.jpg")
+            }
+            repository.sendDirectMessage(
+                otherUid = story.userId,
+                senderProfile = viewer,
+                body = clean,
+                kind = if (thumb != null) "image" else "text",
+                replyTo = MessageReplyDraft(
+                    messageId = story.id,
+                    senderName = story.authorName,
+                    preview = preview
+                ),
+                media = thumb
+            ).onSuccess {
+                _feedback.tryEmit("تم إرسال ردك إلى ${story.authorName}")
+            }.onFailure {
+                _feedback.tryEmit(it.localizedMessage ?: "تعذر إرسال الرد")
+            }
         }
     }
 
@@ -696,11 +1000,35 @@ class MajlisViewModel(
         }
     }
 
-    fun addMajlisMember(majlis: Majlis, profile: PublicProfile) {
+    fun addMajlisMember(majlis: Majlis, profile: PublicProfile, postSystemMessage: Channel? = null) {
         viewModelScope.launch {
             repository.addMajlisMember(majlis, profile.userId)
-                .onSuccess { _feedback.tryEmit("تمت إضافة ${profile.displayName}") }
+                .onSuccess {
+                    if (postSystemMessage != null) {
+                        val me = fallbackProfile()
+                        repository.sendChannelMessage(
+                            majlis = majlis.copy(memberUids = (majlis.memberUids + profile.userId).distinct()),
+                            channel = postSystemMessage,
+                            senderProfile = me,
+                            body = "تمت إضافة ${profile.displayName} بواسطة ${me.displayName} في المجموعة.",
+                            kind = "system"
+                        )
+                    }
+                    _feedback.tryEmit("تمت إضافة ${profile.displayName} إلى المجموعة")
+                }
                 .onFailure { _feedback.tryEmit(it.localizedMessage ?: "تعذر إضافة العضو") }
+        }
+    }
+
+    fun renameMajlis(majlisId: String, newName: String) {
+        if (newName.isBlank()) {
+            _feedback.tryEmit("يرجى إدخال اسم المجموعة")
+            return
+        }
+        viewModelScope.launch {
+            repository.renameMajlis(majlisId, newName)
+                .onSuccess { _feedback.tryEmit("تم تحديث اسم المجموعة") }
+                .onFailure { _feedback.tryEmit(it.localizedMessage ?: "تعذر تغيير الاسم") }
         }
     }
 
@@ -770,6 +1098,15 @@ class MajlisViewModel(
         }
     }
 
+    fun restoreDirectMessage(otherUid: String, messageId: String, originalBody: String) {
+        val tid = directThreadId(currentUserId, otherUid)
+        viewModelScope.launch {
+            repository.restoreDirectMessage(tid, messageId, originalBody)
+                .onSuccess { _feedback.tryEmit("تمت استعادة الرسالة") }
+                .onFailure { _feedback.tryEmit("تعذرت استعادة الرسالة") }
+        }
+    }
+
     fun editChannelMessage(majlisId: String, channelId: String, messageId: String, newBody: String) {
         viewModelScope.launch {
             repository.editChannelMessage(majlisId, channelId, messageId, newBody)
@@ -782,6 +1119,59 @@ class MajlisViewModel(
             repository.unsendChannelMessage(majlisId, channelId, messageId)
                 .onFailure { _feedback.tryEmit("تعذر حذف الرسالة") }
         }
+    }
+
+    fun restoreChannelMessage(majlisId: String, channelId: String, messageId: String, originalBody: String) {
+        viewModelScope.launch {
+            repository.restoreChannelMessage(majlisId, channelId, messageId, originalBody)
+                .onSuccess { _feedback.tryEmit("تمت استعادة الرسالة") }
+                .onFailure { _feedback.tryEmit("تعذرت استعادة الرسالة") }
+        }
+    }
+
+    fun observeMyArchivedStories(): Flow<List<StoryItem>> =
+        if (currentUserId.isBlank()) flowOf(emptyList())
+        else repository.observeMyArchivedStories(currentUserId)
+
+    fun observeDirectWhiteboard(otherUid: String): Flow<com.example.data.WhiteboardState?> =
+        if (otherUid.isBlank() || currentUserId.isBlank()) flowOf(null)
+        else repository.observeDirectWhiteboard(directThreadId(currentUserId, otherUid), currentUserId)
+
+    fun saveDirectWhiteboard(otherUid: String, strokesJson: String) {
+        val tid = directThreadId(currentUserId, otherUid)
+        viewModelScope.launch { repository.saveDirectWhiteboard(tid, otherUid, strokesJson) }
+    }
+
+    fun observeChannelWhiteboard(majlisId: String, channelId: String): Flow<com.example.data.WhiteboardState?> =
+        if (majlisId.isBlank() || channelId.isBlank() || currentUserId.isBlank()) flowOf(null)
+        else repository.observeChannelWhiteboard(majlisId, channelId, currentUserId)
+
+    fun saveChannelWhiteboard(majlisId: String, channelId: String, memberUids: List<String>, strokesJson: String) {
+        viewModelScope.launch { repository.saveChannelWhiteboard(majlisId, channelId, memberUids, strokesJson) }
+    }
+
+    fun setMajlisBroadcast(majlisId: String, isBroadcast: Boolean) {
+        viewModelScope.launch {
+            repository.setMajlisBroadcast(majlisId, isBroadcast)
+                .onSuccess {
+                    _feedback.tryEmit(if (isBroadcast) "تحولت المجموعة إلى قناة بث (للمشرفين فقط)" else "تم السماح لجميع الأعضاء بالإرسال")
+                }
+                .onFailure { _feedback.tryEmit("تعذر تحديث وضع القناة") }
+        }
+    }
+
+    suspend fun transcribeVoiceNote(base64: String, mime: String = "audio/mp4"): Result<String> = runCatching {
+        require(base64.isNotBlank()) { "التسجيل غير متوفر" }
+        val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+        aiAssistant.transcribeAudio(bytes, mime.ifBlank { "audio/mp4" }).getOrThrow()
+    }
+
+    suspend fun askInlineHelper(chatTitle: String, question: String, contextLines: List<String>): Result<String> =
+        aiAssistant.askInlineGroupHelper(chatTitle, question, contextLines)
+
+    fun forwardDirectMessage(targetUid: String, body: String, kind: String = "text", spoiler: Boolean = false) {
+        sendDirectMessage(otherUid = targetUid, text = body, kind = kind, spoiler = spoiler)
+        _feedback.tryEmit("تم توجيه الرسالة")
     }
 
     fun sendAiPrompt(prompt: String) {
@@ -874,6 +1264,11 @@ class MajlisViewModel(
 
     fun setScreenSharingState(sharing: Boolean) {
         val session = _activeVoice.value ?: return
+        if (!sharing) {
+            viewModelScope.launch {
+                repository.clearScreenFrame(session.majlisId, session.channelId)
+            }
+        }
         if (session.screenSharing == sharing) return
         _activeVoice.value = session.copy(screenSharing = sharing)
         pushVoicePresence()
@@ -896,6 +1291,94 @@ class MajlisViewModel(
                 onSuccess()
             }.onFailure {
                 _feedback.tryEmit(it.localizedMessage ?: "تعذر إنشاء المجلس")
+            }
+        }
+    }
+
+    fun createGroupFromFriends(
+        groupName: String,
+        memberProfiles: List<PublicProfile>,
+        startCallType: String? = null, // "audio" | "video" | null
+        openGroupChat: Boolean = true,
+        ringInvited: Boolean = false
+    ) {
+        val creator = fallbackProfile()
+        val distinctMembers = memberProfiles.filter { it.userId.isNotBlank() && it.userId != currentUserId }
+            .distinctBy { it.userId }
+        val resolvedName = groupName.trim().ifBlank {
+            distinctMembers.take(2).joinToString(" و") { it.displayName.substringBefore(" ") }
+                .ifBlank { "مجموعة جديدة" }
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createGroupWithInvite(
+                name = resolvedName,
+                creator = creator,
+                memberProfiles = distinctMembers,
+                startCallType = startCallType
+            )
+            _isBusy.value = false
+            res.onSuccess { created ->
+                _selectedMajlisId.value = created.majlisId
+                if (ringInvited && distinctMembers.isNotEmpty()) {
+                    distinctMembers.forEach { target ->
+                        repository.startCall(
+                            caller = creator,
+                            callee = target,
+                            majlisId = created.majlisId,
+                            channelId = created.voiceChannelId,
+                            channelName = resolvedName,
+                            kind = "voice_invite"
+                        )
+                    }
+                    _feedback.tryEmit("تم إنشاء المجموعة «$resolvedName» ودعوة الأصدقاء للمكالمة")
+                } else {
+                    _feedback.tryEmit("تم إنشاء المجموعة «$resolvedName»")
+                }
+                if (openGroupChat) {
+                    _activeRoute.value = ActiveRoute.TextChannel(created.majlisId, created.textChannelId)
+                }
+            }.onFailure {
+                _feedback.tryEmit(it.localizedMessage ?: "تعذر إنشاء المجموعة")
+            }
+        }
+    }
+
+    fun startGroupCallAndPostCard(
+        context: Context,
+        majlis: Majlis,
+        textChannel: Channel?,
+        voiceChannel: Channel?,
+        isVideo: Boolean
+    ) {
+        val me = fallbackProfile()
+        val label = if (isVideo) "مكالمة فيديو جماعية" else "مكالمة صوتية جماعية"
+        viewModelScope.launch {
+            if (textChannel != null) {
+                repository.sendChannelMessage(
+                    majlis = majlis,
+                    channel = textChannel,
+                    senderProfile = me,
+                    body = label,
+                    kind = "call_log"
+                )
+            }
+            if (voiceChannel != null) {
+                val otherMembers = (profilesState.value as? UiState.Success)?.data.orEmpty()
+                    .filter { it.userId != currentUserId && it.userId in majlis.memberUids }
+                otherMembers.forEach { peer ->
+                    repository.startCall(
+                        caller = me,
+                        callee = peer,
+                        majlisId = majlis.id,
+                        channelId = voiceChannel.id,
+                        channelName = majlis.name,
+                        kind = "voice_invite"
+                    )
+                }
+                joinVoiceRoom(context, majlis, voiceChannel)
+            } else {
+                _feedback.tryEmit("لا توجد قناة صوتية في هذه المجموعة")
             }
         }
     }
@@ -950,7 +1433,8 @@ class MajlisViewModel(
         replyTo: MessageReplyDraft? = null,
         media: EncodedMediaPayload? = null,
         location: LocationAttachment? = null,
-        effect: String = ""
+        effect: String = "",
+        spoiler: Boolean = false
     ) {
         val majlis = selectedMajlis.value ?: return
         val profile = fallbackProfile()
@@ -967,10 +1451,18 @@ class MajlisViewModel(
                 media = media,
                 location = location,
                 disappearAfterSec = channel.disappearAfterSec,
-                effect = resolvedEffect
+                effect = resolvedEffect,
+                spoiler = spoiler
             )
             if (res.isFailure) {
-                _feedback.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال الرسالة")
+                val msg = res.exceptionOrNull()?.localizedMessage.orEmpty()
+                _feedback.tryEmit(
+                    if (msg.contains("PERMISSION_DENIED", ignoreCase = true) || msg.contains("permissions", ignoreCase = true)) {
+                        "تعذر إرسال الرسالة الآن — يرجى المحاولة مرة أخرى"
+                    } else {
+                        msg.ifBlank { "تعذر إرسال الرسالة" }
+                    }
+                )
             }
         }
     }
@@ -982,10 +1474,12 @@ class MajlisViewModel(
         replyTo: MessageReplyDraft? = null,
         media: EncodedMediaPayload? = null,
         location: LocationAttachment? = null,
-        effect: String = ""
+        effect: String = "",
+        spoiler: Boolean = false
     ) {
         if (text.isBlank()) return
         setTyping(false)
+        favoritesStore?.acceptMessageRequest(otherUid)
         val profile = fallbackProfile()
         val disappearSec = activeDirectThread.value?.disappearAfterSec ?: 0L
         val resolvedEffect = effect.ifBlank { if (kind == "text") com.example.data.MessageEffects.detectFromText(text) else "" }
@@ -999,10 +1493,18 @@ class MajlisViewModel(
                 media = media,
                 location = location,
                 disappearAfterSec = disappearSec,
-                effect = resolvedEffect
+                effect = resolvedEffect,
+                spoiler = spoiler
             )
             if (res.isFailure) {
-                _feedback.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال الرسالة")
+                val msg = res.exceptionOrNull()?.localizedMessage.orEmpty()
+                _feedback.tryEmit(
+                    if (msg.contains("PERMISSION_DENIED", ignoreCase = true) || msg.contains("permissions", ignoreCase = true)) {
+                        "تعذر إرسال الرسالة الآن — يرجى المحاولة مرة أخرى"
+                    } else {
+                        msg.ifBlank { "تعذر إرسال الرسالة" }
+                    }
+                )
             }
         }
     }
@@ -1133,13 +1635,36 @@ class MajlisViewModel(
         majlisId: String = "",
         channelId: String = "",
         channelName: String = "",
-        kind: String = "direct"
+        kind: String = "direct",
+        startWithVideo: Boolean = false
     ) {
         val caller = fallbackProfile()
         viewModelScope.launch {
             val res = repository.startCall(caller, callee, majlisId, channelId, channelName, kind)
             res.onSuccess { callId ->
-                _selectedTab.value = MajlisTab.CALLS
+                if (startWithVideo && ZegoCallEngine.isConfigured) {
+                    pendingVideoForCallId = callId
+                }
+                if (kind == "direct") {
+                    optimisticCallId = callId
+                    optimisticCallCreatedAt = System.currentTimeMillis()
+                    _activeCallBanner.value = CallSignal(
+                        id = callId,
+                        callerId = caller.userId,
+                        callerName = caller.displayName,
+                        calleeId = callee.userId,
+                        calleeName = callee.displayName,
+                        majlisId = majlisId,
+                        channelId = channelId,
+                        channelName = channelName,
+                        kind = kind,
+                        status = "ringing",
+                        participantUids = listOf(caller.userId, callee.userId).sorted()
+                    )
+                    _activeRoute.value = ActiveRoute.ActiveCall
+                } else {
+                    _selectedTab.value = MajlisTab.CALLS
+                }
                 scheduleOutgoingRingTimeout(callId, callee.displayName)
             }.onFailure {
                 _feedback.tryEmit(it.localizedMessage ?: "تعذر إجراء المكالمة")
@@ -1162,7 +1687,8 @@ class MajlisViewModel(
     fun answerCall(context: Context, call: CallSignal) {
         MajlisNotificationHelper.cancelIncomingCallNotification(context)
         if (call.kind == "direct") {
-            _selectedTab.value = MajlisTab.CALLS
+            _activeCallBanner.value = call.copy(status = "answered")
+            _activeRoute.value = ActiveRoute.ActiveCall
         }
         viewModelScope.launch {
             repository.updateCallStatus(call.id, "answered")
@@ -1194,6 +1720,9 @@ class MajlisViewModel(
 
     fun endCall(context: Context, call: CallSignal) {
         ringTimeoutJob?.cancel()
+        optimisticCallId = null
+        pendingVideoForCallId = null
+        ZegoCallEngine.stopCall()
         WebRtcCallEngine.stopCall(context)
         ActiveVoiceService.stop(context)
         MajlisNotificationHelper.cancelIncomingCallNotification(context)
@@ -1308,12 +1837,124 @@ class MajlisViewModel(
             }
             _activeVoice.value = null
         }
+        pendingVideoForCallId = null
+        ZegoCallEngine.stopCall()
         WebRtcCallEngine.stopCall(context)
         viewModelScope.launch { repository.updatePresence(false) }
         CallMonitorService.stop(context)
         MajlisNotificationHelper.cancelIncomingCallNotification(context)
         MajlisNotificationHelper.cancelOngoingVoiceNotification(context)
     }
+
+    // --- Extended Polish, Games, Remote Config, Privacy & Audio ---
+
+    val chatFontScale: StateFlow<Float> = favoritesStore?.chatFontScale ?: MutableStateFlow(1.0f)
+    val lockedChatUids: StateFlow<Set<String>> = favoritesStore?.lockedChatUids ?: MutableStateFlow(emptySet())
+    val selectiveGhostAllowedUids: StateFlow<Set<String>> = favoritesStore?.selectiveGhostAllowedUids ?: MutableStateFlow(emptySet())
+    val sharedNotes: StateFlow<Map<String, String>> = favoritesStore?.sharedNotes ?: MutableStateFlow(emptyMap())
+    val dataUsageSentBytes: StateFlow<Long> = favoritesStore?.dataUsageSentBytes ?: MutableStateFlow(0L)
+    val dataUsageRecvBytes: StateFlow<Long> = favoritesStore?.dataUsageRecvBytes ?: MutableStateFlow(0L)
+    val acceptedGroupRules: StateFlow<Set<String>> = favoritesStore?.acceptedGroupRules ?: MutableStateFlow(emptySet())
+    val inviteReferrals: StateFlow<Int> = favoritesStore?.inviteReferrals ?: MutableStateFlow(0)
+    val lastSeenRemoteBuild: StateFlow<Long> = favoritesStore?.lastSeenRemoteBuild ?: MutableStateFlow(0L)
+
+    val versionConfigState: StateFlow<AppVersionConfig?> =
+        repository.observeVersionConfig()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val liveConfigState: StateFlow<LiveRemoteConfig?> =
+        repository.observeLiveConfig()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val globalAnnouncementState: StateFlow<GlobalAnnouncement?> =
+        repository.observeGlobalAnnouncement()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun setChatFontScale(scale: Float) {
+        favoritesStore?.setChatFontScale(scale)
+    }
+
+    fun toggleLockedChat(userId: String) {
+        favoritesStore?.toggleLockedChat(userId)
+        val locked = favoritesStore?.lockedChatUids?.value?.contains(userId) == true
+        _feedback.tryEmit(if (locked) "تم قفل المحادثة وإخفاؤها" else "تم فك قفل المحادثة")
+    }
+
+    fun toggleGhostAllowed(userId: String) {
+        favoritesStore?.toggleGhostAllowed(userId)
+    }
+
+    fun setSharedNote(chatKey: String, note: String) {
+        favoritesStore?.setSharedNote(chatKey, note)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        favoritesStore?.setPlaybackSpeed(speed)
+        VoiceNotePlayer.setSpeed(speed)
+    }
+
+    fun recordDataSent(bytes: Long) {
+        favoritesStore?.recordDataUsage(sentBytes = bytes)
+    }
+
+    fun resetDataUsage() {
+        favoritesStore?.resetDataUsage()
+        _feedback.tryEmit("تم تصفير عداد البيانات")
+    }
+
+    fun acceptGroupRules(majlisId: String) {
+        favoritesStore?.markGroupRulesAccepted(majlisId)
+    }
+
+    fun incrementReferrals() {
+        favoritesStore?.incrementReferrals()
+    }
+
+    fun markRemoteBuildApplied(build: Long) {
+        favoritesStore?.setLastSeenRemoteBuild(build)
+        _feedback.tryEmit("تم تطبيق التحديث الجديد بنجاح")
+    }
+
+    fun exportBackupCode(): String = favoritesStore?.exportBackupJson().orEmpty()
+
+    fun importBackupCode(code: String): Boolean {
+        val ok = favoritesStore?.importBackupJson(code) == true
+        _feedback.tryEmit(if (ok) "تمت استعادة النسخة الاحتياطية بنجاح" else "الرمز غير صالح")
+        return ok
+    }
+
+    fun updateDirectGameState(threadId: String, messageId: String, nextBody: String) {
+        viewModelScope.launch {
+            repository.updateDirectGameBody(threadId, messageId, nextBody)
+        }
+    }
+
+    fun updateChannelGameState(majlisId: String, channelId: String, messageId: String, nextBody: String) {
+        viewModelScope.launch {
+            repository.updateChannelGameBody(majlisId, channelId, messageId, nextBody)
+        }
+    }
+
+    fun saveVoiceBio(base64: String) {
+        viewModelScope.launch {
+            repository.updateVoiceBio(base64)
+                .onSuccess { _feedback.tryEmit("تم حفظ النبذة الصوتية") }
+                .onFailure { _feedback.tryEmit(it.localizedMessage ?: "تعذر حفظ النبذة الصوتية") }
+        }
+    }
+
+    fun toggleOpenToChat(enable: Boolean) {
+        val until = if (enable) System.currentTimeMillis() + 3_600_000L else 0L
+        viewModelScope.launch {
+            repository.setOpenToChat(until)
+                .onSuccess {
+                    _feedback.tryEmit(if (enable) "أنت متاح للدردشة الآن لمدة ساعة" else "تم إيقاف وضع متاح للدردشة")
+                }
+        }
+    }
+
+    suspend fun fetchPeekMessages(threadId: String): List<DirectMessage> =
+        repository.fetchDirectPreviewMessages(threadId, 4L)
 
     private fun fallbackProfile(): PublicProfile =
         myProfile.value ?: PublicProfile(

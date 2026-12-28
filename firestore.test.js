@@ -239,17 +239,26 @@ test("Direct threads & messages isolate participants", async () => {
   const threadId = `${ALICE}_${BOB}`;
   const now = past(5000);
 
+  // First-message flow: checking whether a new thread exists must succeed (returns exists=false)
+  await assertSucceeds(alice.collection("direct_threads").doc(threadId).get());
+
   await assertSucceeds(
     alice.collection("direct_threads").doc(threadId).set({
       participantUids: [ALICE, BOB],
       lastMessage: "هلا خالد",
       lastSenderId: ALICE,
+      lastMessageStatus: "sent",
       createdAt: now,
       updatedAt: now,
     })
   );
   await assertSucceeds(
     bob.collection("direct_threads").where("participantUids", "array-contains", BOB).get()
+  );
+  await assertSucceeds(
+    bob.collection("direct_threads").doc(threadId).update({
+      lastMessageStatus: "read",
+    })
   );
   await assertFails(charlie.collection("direct_threads").doc(threadId).get());
 
@@ -260,6 +269,7 @@ test("Direct threads & messages isolate participants", async () => {
       senderName: "أحمد",
       body: "هلا خالد",
       kind: "text",
+      status: "sent",
       participantUids: [ALICE, BOB],
       createdAt: now,
     })

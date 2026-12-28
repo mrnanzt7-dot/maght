@@ -1,9 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -25,20 +28,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -56,6 +79,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +92,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -103,6 +128,8 @@ import com.example.ui.screens.ChannelChatScreen
 import com.example.ui.screens.DirectChatScreen
 import com.example.ui.screens.DirectMessagesScreen
 import com.example.ui.screens.MajlisHubScreen
+import com.example.ui.screens.MiniAudioPlayerBar
+import com.example.ui.screens.SavedMessagesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceRoomScreen
 import com.example.ui.theme.AbyssalBlack
@@ -148,8 +175,36 @@ class MainActivity : ComponentActivity() {
         handleCallIntent(intent)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isCallActiveForPip) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(9, 16))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
     private fun handleCallIntent(intent: Intent?) {
         if (intent == null) return
+        // Direct Share (ACTION_SEND)
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+            if (shared.isNotBlank()) {
+                pendingSharedText = shared
+                intent.removeExtra(Intent.EXTRA_TEXT)
+            }
+            return
+        }
+        // Native App Shortcuts
+        val shortcut = intent.getStringExtra("shortcut_action")
+        if (!shortcut.isNullOrBlank()) {
+            pendingShortcutAction = shortcut
+            intent.removeExtra("shortcut_action")
+            return
+        }
         val openChatUid = intent.getStringExtra(MajlisNotificationHelper.EXTRA_OPEN_CHAT_UID)
         if (!openChatUid.isNullOrBlank()) {
             intent.removeExtra(MajlisNotificationHelper.EXTRA_OPEN_CHAT_UID)
@@ -171,6 +226,17 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(MajlisNotificationHelper.EXTRA_ACTION)
             VoiceEvents.emitAnswerCall(payload)
         }
+    }
+
+    companion object {
+        @Volatile
+        var isCallActiveForPip: Boolean = false
+
+        @Volatile
+        var pendingSharedText: String? = null
+
+        @Volatile
+        var pendingShortcutAction: String? = null
     }
 }
 
@@ -213,10 +279,10 @@ private data class NavDestination(
 )
 
 private val MajlisDestinations = listOf(
-    NavDestination(MajlisTab.MESSAGES, "الدردشات", Icons.Rounded.Forum, Icons.Outlined.Forum, "nav_messages"),
-    NavDestination(MajlisTab.CALLS, "المكالمات", Icons.Rounded.Call, Icons.Outlined.Call, "nav_calls"),
+    NavDestination(MajlisTab.MESSAGES, "الدردشات", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_messages"),
     NavDestination(MajlisTab.SERVERS, "الغرف", Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_servers"),
-    NavDestination(MajlisTab.SETTINGS, "حسابي", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+    NavDestination(MajlisTab.CALLS, "المكالمات", Icons.Rounded.Notifications, Icons.Outlined.NotificationsNone, "nav_calls"),
+    NavDestination(MajlisTab.SETTINGS, "القائمة", Icons.Rounded.Menu, Icons.Rounded.Menu, "nav_settings")
 )
 
 @Composable
@@ -288,6 +354,7 @@ private fun AuthenticatedMajlisApp(
     val channelsState by viewModel.channelsState.collectAsStateWithLifecycle()
     val messagesState by viewModel.activeChannelMessagesState.collectAsStateWithLifecycle()
     val voiceMembersState by viewModel.activeVoiceMembersState.collectAsStateWithLifecycle()
+    val screenFramesState by viewModel.activeScreenFramesState.collectAsStateWithLifecycle()
     val profilesState by viewModel.profilesState.collectAsStateWithLifecycle()
     val myProfile by viewModel.myProfile.collectAsStateWithLifecycle()
     val privateUserState by viewModel.privateUserState.collectAsStateWithLifecycle()
@@ -314,12 +381,66 @@ private fun AuthenticatedMajlisApp(
     val drafts by viewModel.drafts.collectAsStateWithLifecycle()
     val chatThemes by viewModel.chatThemes.collectAsStateWithLifecycle()
     val nicknames by viewModel.nicknames.collectAsStateWithLifecycle()
+    val pinnedChatUids by viewModel.pinnedChatUids.collectAsStateWithLifecycle()
+    val archivedUids by viewModel.archivedUids.collectAsStateWithLifecycle()
+    val acceptedRequestUids by viewModel.acceptedRequestUids.collectAsStateWithLifecycle()
+    val soundEffectsEnabled by viewModel.soundEffectsEnabled.collectAsStateWithLifecycle()
+    val quietModeEnabled by viewModel.quietModeEnabled.collectAsStateWithLifecycle()
+    val hideNotifPreview by viewModel.hideNotifPreview.collectAsStateWithLifecycle()
+    val activityStatus by viewModel.activityStatus.collectAsStateWithLifecycle()
+    val savedMessages by viewModel.savedMessages.collectAsStateWithLifecycle()
+    var showSavedMessages by remember { mutableStateOf(false) }
     val callAudioState by viewModel.callAudioState.collectAsStateWithLifecycle()
     val callAudioDetail by viewModel.callAudioDetail.collectAsStateWithLifecycle()
     val callMuted by viewModel.callMuted.collectAsStateWithLifecycle()
     val callSpeakerOn by viewModel.callSpeakerOn.collectAsStateWithLifecycle()
+    val callVideoEnabled by viewModel.callVideoEnabled.collectAsStateWithLifecycle()
+    val callRemoteVideoActive by viewModel.callRemoteVideoActive.collectAsStateWithLifecycle()
+    val callRemoteStreamId by viewModel.callRemoteStreamId.collectAsStateWithLifecycle()
+    val chatFontScale by viewModel.chatFontScale.collectAsStateWithLifecycle()
+    val lockedChatUids by viewModel.lockedChatUids.collectAsStateWithLifecycle()
+    val selectiveGhostAllowedUids by viewModel.selectiveGhostAllowedUids.collectAsStateWithLifecycle()
+    val sharedNotes by viewModel.sharedNotes.collectAsStateWithLifecycle()
+    val dataUsageSentBytes by viewModel.dataUsageSentBytes.collectAsStateWithLifecycle()
+    val dataUsageRecvBytes by viewModel.dataUsageRecvBytes.collectAsStateWithLifecycle()
+    val acceptedGroupRules by viewModel.acceptedGroupRules.collectAsStateWithLifecycle()
+    val inviteReferrals by viewModel.inviteReferrals.collectAsStateWithLifecycle()
+    val lastSeenRemoteBuild by viewModel.lastSeenRemoteBuild.collectAsStateWithLifecycle()
+    val versionConfig by viewModel.versionConfigState.collectAsStateWithLifecycle()
+    val liveConfig by viewModel.liveConfigState.collectAsStateWithLifecycle()
+    val globalAnnouncement by viewModel.globalAnnouncementState.collectAsStateWithLifecycle()
+    val isDecoyMode by appLockManager.isDecoyMode.collectAsStateWithLifecycle()
+    val playingMeta by com.example.data.VoiceNotePlayer.playingMeta.collectAsStateWithLifecycle()
+    val playingPaused by com.example.data.VoiceNotePlayer.isPaused.collectAsStateWithLifecycle()
+    val playingProgress by com.example.data.VoiceNotePlayer.progress.collectAsStateWithLifecycle()
+    val playingSpeed by com.example.data.VoiceNotePlayer.speed.collectAsStateWithLifecycle()
+    var dismissedUpdateVersion by remember { mutableStateOf("") }
+    var miniCallOffsetX by remember { mutableFloatStateOf(24f) }
+    var miniCallOffsetY by remember { mutableFloatStateOf(160f) }
+
+    LaunchedEffect(activeCallBanner?.id, activeCallBanner?.status) {
+        MainActivity.isCallActiveForPip = activeCallBanner?.status == "answered" || activeCallBanner?.status == "ringing"
+    }
+
+    LaunchedEffect(Unit) {
+        MainActivity.pendingShortcutAction?.let { act ->
+            MainActivity.pendingShortcutAction = null
+            when (act) {
+                "saved_notes" -> showSavedMessages = true
+                "qr_card" -> viewModel.selectTab(MajlisTab.SETTINGS)
+                "new_message" -> viewModel.selectTab(MajlisTab.MESSAGES)
+            }
+        }
+        MainActivity.pendingSharedText?.let { shared ->
+            MainActivity.pendingSharedText = null
+            viewModel.addSavedNote(shared, "مشاركة سريعة")
+            viewModel.emitFeedback("تم حفظ النص المشارَك في الرسائل المحفوظة")
+            showSavedMessages = true
+        }
+    }
 
     var hasMicPermission by remember { mutableStateOf(com.example.calls.WebRtcCallEngine.hasMicPermission(context)) }
+    var pendingVideoToggleAfterPermission by remember { mutableStateOf(false) }
 
     val startupPermissionsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -348,6 +469,20 @@ private fun AuthenticatedMajlisApp(
             viewModel.emitFeedback("تم تفعيل الميكروفون بنجاح!")
         } else {
             viewModel.emitFeedback("لا يمكن سماع صوتك بدون السماح بصلاحية الميكروفون")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (pendingVideoToggleAfterPermission) {
+                pendingVideoToggleAfterPermission = false
+                viewModel.toggleCallVideo(context)
+            }
+        } else {
+            pendingVideoToggleAfterPermission = false
+            viewModel.emitFeedback("يرجى السماح بصلاحية الكاميرا لتشغيل الفيديو")
         }
     }
 
@@ -418,6 +553,11 @@ private fun AuthenticatedMajlisApp(
     val unreadThreadsCount = allThreads.count {
         it.lastSenderId.isNotBlank() && it.lastSenderId != firebaseUser.uid && it.lastMessageStatus != "read"
     }
+    val allCallsList = (callsState as? UiState.Success)?.data.orEmpty()
+    val hasMissedOrRingingCalls = allCallsList.any {
+        it.calleeId == firebaseUser.uid && (it.status == "ringing" || it.status == "missed")
+    }
+    val hasActiveVoiceRoom = voiceChannels.isNotEmpty()
     val contactsCount = allProfiles.count { it.userId != firebaseUser.uid }
     val privateUser = (privateUserState as? UiState.Success)?.data
 
@@ -459,7 +599,8 @@ private fun AuthenticatedMajlisApp(
                 if (!useRail && showBottomBar) {
                     Column(
                         modifier = Modifier
-                            .background(cs.surfaceContainerLowest)
+                            .fillMaxWidth()
+                            .background(Color.Black)
                             .windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
                         AnimatedVisibility(visible = activeVoice != null) {
@@ -472,55 +613,62 @@ private fun AuthenticatedMajlisApp(
                                 )
                             }
                         }
-                        HorizontalDivider(color = cs.outlineVariant, thickness = 1.dp)
-                        NavigationBar(
-                            containerColor = cs.surfaceContainerLowest,
-                            tonalElevation = 0.dp
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceAround,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             MajlisDestinations.forEach { dest ->
                                 val selected = selectedTab == dest.tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(dest.tab) },
-                                    modifier = Modifier.testTag(dest.tag),
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = primary,
-                                        selectedTextColor = primary,
-                                        indicatorColor = Color.Transparent,
-                                        unselectedIconColor = cs.onSurfaceVariant,
-                                        unselectedTextColor = cs.onSurfaceVariant
-                                    ),
-                                    icon = {
-                                        when {
-                                            dest.tab == MajlisTab.CALLS && hasRingingIncoming -> {
-                                                BadgedBox(badge = { Badge(containerColor = CoralDestructive) }) {
-                                                    Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, dest.label)
-                                                }
-                                            }
-                                            dest.tab == MajlisTab.MESSAGES && unreadThreadsCount > 0 -> {
-                                                BadgedBox(
-                                                    badge = {
-                                                        Badge(containerColor = primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-                                                            Text(unreadThreadsCount.coerceAtMost(9).toString())
-                                                        }
-                                                    }
-                                                ) {
-                                                    Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, dest.label)
-                                                }
-                                            }
-                                            else -> {
-                                                Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, dest.label)
-                                            }
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = dest.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                val showRedDot = when (dest.tab) {
+                                    MajlisTab.CALLS -> hasRingingIncoming || hasMissedOrRingingCalls
+                                    MajlisTab.SERVERS -> hasActiveVoiceRoom && !selected
+                                    MajlisTab.MESSAGES -> unreadThreadsCount > 0 && !selected
+                                    else -> false
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 48.dp)
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { viewModel.selectTab(dest.tab) }
+                                        )
+                                        .testTag(dest.tag),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    // Rounded dark gray pill (#262626) only behind the active tab icon
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 74.dp, height = 42.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(Color(0xFF262626))
                                         )
                                     }
-                                )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.label,
+                                            tint = if (selected) Color(0xFF0084FF) else Color(0xFF9BA0A6),
+                                            modifier = Modifier.size(27.dp)
+                                        )
+                                        if (showRedDot) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 4.dp, y = (-3).dp)
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF3B30))
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -585,15 +733,55 @@ private fun AuthenticatedMajlisApp(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    // Persistent Top Mini Audio Player Bar
+                    playingMeta?.let { meta ->
+                        MiniAudioPlayerBar(
+                            meta = meta,
+                            isPaused = playingPaused,
+                            progress = playingProgress,
+                            speed = playingSpeed,
+                            onTogglePause = { com.example.data.VoiceNotePlayer.togglePauseResume() },
+                            onCycleSpeed = {
+                                val next = com.example.data.VoiceNotePlayer.cycleSpeed()
+                                viewModel.setPlaybackSpeed(next)
+                            },
+                            onClose = { com.example.data.VoiceNotePlayer.stop() }
+                        )
+                    }
+                    // Live Remote Config Update Banner
+                    val rc = liveConfig
+                    if (rc != null && rc.build_number > lastSeenRemoteBuild && rc.build_number > 0L) {
+                        Surface(
+                            color = Color(0xFF0E3A2F),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = rc.welcome_message.ifBlank { "يتوفر تحديث مباشر لإعدادات مجلس" },
+                                    color = Color(0xFFA7F3D0),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { viewModel.markRemoteBuildApplied(rc.build_number) }) {
+                                    Text("تحديث الآن", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (val route = activeRoute) {
                         is ActiveRoute.TextChannel -> {
                             val majlis = (majlisesState as? UiState.Success)?.data?.firstOrNull { it.id == route.majlisId }
                             val channel = (channelsState as? UiState.Success)?.data?.firstOrNull { it.id == route.channelId }
                             val chatKey = "ch_${route.majlisId}_${route.channelId}"
                             ChannelChatScreen(
-                                title = channel?.name ?: "قناة نصية",
-                                subtitle = channel?.topic?.ifBlank { majlis?.name.orEmpty() } ?: majlis?.name.orEmpty(),
+                                title = majlis?.name ?: channel?.name ?: "مجموعة",
+                                subtitle = if (majlis != null) "${majlis.memberUids.size} أعضاء في المجموعة" else channel?.topic.orEmpty(),
                                 currentUserId = firebaseUser.uid,
                                 messagesState = messagesState,
                                 pinnedText = channel?.pinnedMessageText.orEmpty(),
@@ -608,8 +796,8 @@ private fun AuthenticatedMajlisApp(
                                 onTranslateText = { viewModel.translateMessageText(it) },
                                 onExtractTextFromImage = { viewModel.extractTextFromImage(it) },
                                 onBack = { viewModel.navigateBack() },
-                                onSend = { text, kind, replyTo, media, location, effect ->
-                                    if (channel != null) viewModel.sendChannelMessage(channel, text, kind, replyTo, media, location, effect)
+                                onSend = { text, kind, replyTo, media, location, effect, spoiler ->
+                                    if (channel != null) viewModel.sendChannelMessage(channel, text, kind, replyTo, media, location, effect, spoiler)
                                 },
                                 onReact = { msgId, current, emoji ->
                                     if (majlis != null && channel != null) {
@@ -636,22 +824,118 @@ private fun AuthenticatedMajlisApp(
                                         viewModel.unsendChannelMessage(majlis.id, channel.id, msgId)
                                     }
                                 },
+                                onRestoreMessage = { msgId, origBody ->
+                                    if (majlis != null && channel != null) {
+                                        viewModel.restoreChannelMessage(majlis.id, channel.id, msgId, origBody)
+                                    }
+                                },
+                                onToggleBroadcast = { enabled ->
+                                    if (majlis != null) viewModel.setMajlisBroadcast(majlis.id, enabled)
+                                },
+                                onForwardToUser = { user, msg ->
+                                    viewModel.forwardDirectMessage(user.userId, msg.body, msg.kind, msg.spoiler)
+                                },
+                                onSaveToNotes = { msg ->
+                                    viewModel.addSavedNote(com.example.ui.screens.messagePreviewText(msg), msg.senderName)
+                                },
+                                onTranscribeVoice = { b64, mime -> viewModel.transcribeVoiceNote(b64, mime) },
+                                onAskInlineHelper = { q, lines ->
+                                    viewModel.askInlineHelper(majlis?.name ?: channel?.name ?: "مجموعة", q, lines)
+                                },
+                                observeWhiteboard = viewModel.observeChannelWhiteboard(route.majlisId, route.channelId),
+                                onSaveWhiteboard = { json ->
+                                    viewModel.saveChannelWhiteboard(route.majlisId, route.channelId, majlis?.memberUids.orEmpty(), json)
+                                },
                                 onSummarize = { lines ->
                                     viewModel.summarizeChatWithAi(channel?.name ?: "قناة نصية", lines)
                                 },
-                                onNotice = { viewModel.emitFeedback(it) }
+                                onNotice = { viewModel.emitFeedback(it) },
+                                groupPeerPhotoUrls = majlis?.memberUids.orEmpty()
+                                    .filter { it != firebaseUser.uid }
+                                    .mapNotNull { uid -> allProfiles.firstOrNull { it.userId == uid }?.photoUrl },
+                                groupPeerNames = majlis?.memberUids.orEmpty()
+                                    .filter { it != firebaseUser.uid }
+                                    .mapNotNull { uid -> allProfiles.firstOrNull { it.userId == uid }?.displayName },
+                                groupMemberUids = majlis?.memberUids.orEmpty(),
+                                allProfiles = allProfiles,
+                                groupMajlis = majlis,
+                                onGroupAudioCall = {
+                                    if (majlis != null) {
+                                        if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                            micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        val voiceCh = voiceChannels.firstOrNull()
+                                        viewModel.startGroupCallAndPostCard(context, majlis, channel, voiceCh, isVideo = false)
+                                    }
+                                },
+                                onGroupVideoCall = {
+                                    if (majlis != null) {
+                                        if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                            micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        if (viewModel.isZegoConfigured &&
+                                            !com.example.calls.ZegoCallEngine.hasCameraPermission(context)
+                                        ) {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                        val voiceCh = voiceChannels.firstOrNull()
+                                        viewModel.startGroupCallAndPostCard(context, majlis, channel, voiceCh, isVideo = true)
+                                    }
+                                },
+                                onGroupJoinCall = {
+                                    val voiceCh = voiceChannels.firstOrNull()
+                                    if (majlis != null && voiceCh != null) {
+                                        if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                            micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        viewModel.joinVoiceRoom(context, majlis, voiceCh)
+                                    } else {
+                                        viewModel.emitFeedback("لا توجد مكالمة نشطة حالياً")
+                                    }
+                                },
+                                onGroupAddMember = { person ->
+                                    if (majlis != null) viewModel.addMajlisMember(majlis, person, postSystemMessage = channel)
+                                },
+                                onGroupRename = { newName ->
+                                    if (majlis != null) viewModel.renameMajlis(majlis.id, newName)
+                                },
+                                onGroupRemoveMember = { uid ->
+                                    if (majlis != null) viewModel.removeMajlisMember(majlis, uid)
+                                },
+                                onGroupToggleAdmin = { uid, makeAdmin ->
+                                    if (majlis != null) viewModel.setMajlisAdmin(majlis, uid, makeAdmin)
+                                },
+                                fontScale = chatFontScale,
+                                sharedNote = sharedNotes[chatKey].orEmpty(),
+                                onUpdateSharedNote = { note -> viewModel.setSharedNote(chatKey, note) },
+                                groupRulesAccepted = majlis == null || majlis.id in acceptedGroupRules,
+                                onAcceptGroupRules = { if (majlis != null) viewModel.acceptGroupRules(majlis.id) },
+                                onUpdateGameBody = { msgId, json ->
+                                    if (majlis != null && channel != null) {
+                                        viewModel.updateChannelGameState(majlis.id, channel.id, msgId, json)
+                                    }
+                                },
+                                onPlaybackSpeedChanged = { spd -> viewModel.setPlaybackSpeed(spd) }
                             )
                         }
 
                         is ActiveRoute.VoiceRoom -> {
                             val majlis = (majlisesState as? UiState.Success)?.data?.firstOrNull { it.id == route.majlisId }
                             val channel = (channelsState as? UiState.Success)?.data?.firstOrNull { it.id == route.channelId }
+                            val resolvedMemberUids = (majlis?.memberUids.orEmpty() +
+                                activeVoice?.memberUids.orEmpty() +
+                                firebaseUser.uid).filter { it.isNotBlank() }.distinct().take(50)
                             VoiceRoomScreen(
+                                majlisId = route.majlisId,
+                                channelId = route.channelId,
                                 majlisName = majlis?.name ?: activeVoice?.majlisName.orEmpty(),
                                 channelName = channel?.name ?: activeVoice?.channelName ?: "غرفة صوتية",
                                 currentUserId = firebaseUser.uid,
+                                currentUserDisplayName = myProfile?.displayName?.ifBlank { firebaseUser.displayName.orEmpty() }.orEmpty().ifBlank { "عضو مجلس" },
+                                memberUids = resolvedMemberUids,
                                 session = activeVoice,
                                 membersState = voiceMembersState,
+                                screenFramesState = screenFramesState,
                                 allProfiles = allProfiles,
                                 onBack = { viewModel.navigateBack() },
                                 onToggleMute = { viewModel.toggleMute() },
@@ -703,8 +987,8 @@ private fun AuthenticatedMajlisApp(
                                 currentUserId = firebaseUser.uid,
                                 messagesState = directMessagesState,
                                 onBack = { viewModel.navigateBack() },
-                                onSend = { text, kind, replyTo, media, location, effect ->
-                                    viewModel.sendDirectMessage(route.otherUid, text, kind, replyTo, media, location, effect)
+                                onSend = { text, kind, replyTo, media, location, effect, spoiler ->
+                                    viewModel.sendDirectMessage(route.otherUid, text, kind, replyTo, media, location, effect, spoiler)
                                 },
                                 onReact = { msgId, current, emoji ->
                                     viewModel.toggleDirectReaction(route.otherUid, msgId, current, emoji)
@@ -722,6 +1006,21 @@ private fun AuthenticatedMajlisApp(
                                 onUnsendMessage = { msgId ->
                                     viewModel.unsendDirectMessage(route.otherUid, msgId)
                                 },
+                                onRestoreMessage = { msgId, origBody ->
+                                    viewModel.restoreDirectMessage(route.otherUid, msgId, origBody)
+                                },
+                                onForwardToUser = { user, msg ->
+                                    viewModel.forwardDirectMessage(user.userId, msg.body, msg.kind, msg.spoiler)
+                                },
+                                onSaveToNotes = { msg ->
+                                    viewModel.addSavedNote(com.example.ui.screens.messagePreviewText(msg), msg.senderName)
+                                },
+                                onTranscribeVoice = { b64, mime -> viewModel.transcribeVoiceNote(b64, mime) },
+                                onAskInlineHelper = { q, lines ->
+                                    viewModel.askInlineHelper(peer?.displayName ?: "محادثة", q, lines)
+                                },
+                                observeWhiteboard = viewModel.observeDirectWhiteboard(route.otherUid),
+                                onSaveWhiteboard = { json -> viewModel.saveDirectWhiteboard(route.otherUid, json) },
                                 onSummarize = { lines ->
                                     viewModel.summarizeChatWithAi(peer?.displayName ?: "عضو مجلس", lines)
                                 },
@@ -730,9 +1029,49 @@ private fun AuthenticatedMajlisApp(
                                     viewModel.submitReport(route.otherUid, reason, details)
                                 },
                                 onCallClick = {
+                                    if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                        micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                     if (peer != null) viewModel.startCall(peer)
                                 },
-                                onNotice = { viewModel.emitFeedback(it) }
+                                onVideoCallClick = {
+                                    if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                        micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    if (viewModel.isZegoConfigured &&
+                                        !com.example.calls.ZegoCallEngine.hasCameraPermission(context)
+                                    ) {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                    if (peer != null) {
+                                        viewModel.startCall(peer, startWithVideo = viewModel.isZegoConfigured)
+                                        if (!viewModel.isZegoConfigured) {
+                                            viewModel.emitFeedback("أضف مفاتيح ZegoCloud في لوحة Secrets لتفعيل الفيديو")
+                                        }
+                                    }
+                                },
+                                onInviteToGroup = { invited ->
+                                    val members = listOfNotNull(peer, invited)
+                                    viewModel.createGroupFromFriends(
+                                        groupName = "",
+                                        memberProfiles = members,
+                                        startCallType = null,
+                                        openGroupChat = true,
+                                        ringInvited = false
+                                    )
+                                },
+                                allProfiles = allProfiles,
+                                onNotice = { viewModel.emitFeedback(it) },
+                                fontScale = chatFontScale,
+                                sharedNote = sharedNotes[chatKey].orEmpty(),
+                                onUpdateSharedNote = { note -> viewModel.setSharedNote(chatKey, note) },
+                                onUpdateGameBody = { msgId, json ->
+                                    val tid = activeDirectThread?.id
+                                    if (!tid.isNullOrBlank()) {
+                                        viewModel.updateDirectGameState(tid, msgId, json)
+                                    }
+                                },
+                                onPlaybackSpeedChanged = { spd -> viewModel.setPlaybackSpeed(spd) }
                             )
                         }
 
@@ -759,21 +1098,49 @@ private fun AuthenticatedMajlisApp(
                                     call = liveCall,
                                     currentUserId = firebaseUser.uid,
                                     peerPhotoUrl = peerPhotoUrl,
+                                    availablePeers = allProfiles,
                                     callAudioState = callAudioState,
                                     callAudioDetail = callAudioDetail,
                                     isMuted = callMuted,
                                     isSpeakerOn = callSpeakerOn,
+                                    isVideoEnabled = callVideoEnabled,
+                                    remoteVideoActive = callRemoteVideoActive,
+                                    remoteStreamId = callRemoteStreamId,
                                     onMinimize = { viewModel.navigateBack() },
+                                    onAddParticipant = { target ->
+                                        val currentPeerProfile = allProfiles.firstOrNull { it.userId == peerId }
+                                        val members = listOfNotNull(currentPeerProfile, target)
+                                        viewModel.createGroupFromFriends(
+                                            groupName = "",
+                                            memberProfiles = members,
+                                            startCallType = if (callVideoEnabled) "video" else "audio",
+                                            openGroupChat = false,
+                                            ringInvited = true
+                                        )
+                                    },
                                     onToggleMute = { viewModel.toggleCallMute() },
                                     onToggleSpeaker = { viewModel.toggleCallSpeaker(context) },
                                     onVideoTap = {
-                                        viewModel.emitFeedback("مكالمات الفيديو قيد التطوير — الصوت يعمل الآن")
+                                        if (!viewModel.isZegoConfigured) {
+                                            viewModel.toggleCallVideo(context)
+                                        } else if (!com.example.calls.ZegoCallEngine.hasCameraPermission(context)) {
+                                            pendingVideoToggleAfterPermission = true
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        } else {
+                                            viewModel.toggleCallVideo(context)
+                                        }
                                     },
+                                    onSwitchCamera = { viewModel.switchCallCamera() },
                                     onReconnectAudio = { viewModel.reconnectCallAudio(context, force = true) },
                                     onRequestMicPermission = {
                                         micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     },
-                                    onEndCall = { viewModel.endCall(context, liveCall) }
+                                    onEndCall = { viewModel.endCall(context, liveCall) },
+                                    onDeclineWithMessage = { msgText ->
+                                        viewModel.sendDirectMessage(peerId, msgText)
+                                        viewModel.declineCall(context, liveCall)
+                                        viewModel.navigateBack()
+                                    }
                                 )
                             }
                         }
@@ -794,15 +1161,41 @@ private fun AuthenticatedMajlisApp(
                                         activeVoice = activeVoice,
                                         isBusy = isBusy,
                                         onSelectMajlis = { viewModel.selectMajlis(it) },
-                                        onOpenTextChannel = { m, c -> viewModel.openTextChannel(m.id, c.id) },
+                                        onOpenTextChannel = { m, c ->
+                                            if (c.id == "general") viewModel.openGroupChat(m.id)
+                                            else viewModel.openTextChannel(m.id, c.id)
+                                        },
                                         onJoinVoiceRoom = { m, c -> viewModel.joinVoiceRoom(context, m, c) },
                                         onCreateMajlis = { n, d, i, ok -> viewModel.createMajlis(n, d, i, ok) },
+                                        onCreateGroupFromFriends = { name, members, callType ->
+                                            viewModel.createGroupFromFriends(name, members, startCallType = callType, openGroupChat = true, ringInvited = callType != null)
+                                        },
                                         onJoinMajlisByCode = { code, ok -> viewModel.joinMajlisByCode(code, ok) },
                                         onCreateChannel = { n, k, t, ok -> viewModel.createChannel(n, k, t, ok) },
                                         onAddMember = { m, p -> viewModel.addMajlisMember(m, p) },
                                         onRemoveMember = { m, uid -> viewModel.removeMajlisMember(m, uid) },
                                         onToggleAdmin = { m, uid, makeAdmin -> viewModel.setMajlisAdmin(m, uid, makeAdmin) },
+                                        onStartGroupCall = { majlis, textCh, voiceCh, isVideo ->
+                                            if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
+                                                micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            if (isVideo && viewModel.isZegoConfigured &&
+                                                !com.example.calls.ZegoCallEngine.hasCameraPermission(context)
+                                            ) {
+                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                            viewModel.startGroupCallAndPostCard(context, majlis, textCh, voiceCh, isVideo = isVideo)
+                                        },
                                         myProfile = myProfile,
+                                        stories = allStories,
+                                        onOpenChat = { uid -> viewModel.openDirectChat(uid) },
+                                        onPublishStory = { text, img, bg, video, dur -> viewModel.publishStory(text, img, bg, video, dur) },
+                                        onDeleteStory = { id -> viewModel.deleteStory(id) },
+                                        observeStoryViewers = { id -> viewModel.observeStoryViewers(id) },
+                                        onStoryViewed = { s -> viewModel.recordStoryView(s) },
+                                        onStoryReact = { s, emoji -> viewModel.reactToStory(s, emoji) },
+                                        onStoryReply = { s, text -> viewModel.replyToStory(s, text) },
+                                        onOpenAiAssistant = { viewModel.openAiAssistant() },
                                         onOpenSettings = { viewModel.selectTab(MajlisTab.SETTINGS) }
                                     )
 
@@ -812,6 +1205,10 @@ private fun AuthenticatedMajlisApp(
                                         threadsState = threadsState,
                                         callsState = callsState,
                                         favoriteUids = favoriteUids,
+                                        pinnedChatUids = pinnedChatUids,
+                                        archivedUids = archivedUids,
+                                        acceptedRequestUids = acceptedRequestUids,
+                                        savedMessagesCount = savedMessages.size,
                                         workUids = workUids,
                                         drafts = drafts,
                                         nicknames = nicknames,
@@ -825,6 +1222,11 @@ private fun AuthenticatedMajlisApp(
                                         onOpenChat = { uid -> viewModel.openDirectChat(uid) },
                                         onCallMember = { peer -> viewModel.startCall(peer) },
                                         onToggleFavorite = { uid -> viewModel.toggleFavorite(uid) },
+                                        onTogglePinChat = { uid -> viewModel.togglePinChat(uid) },
+                                        onSetArchived = { uid, arch -> viewModel.setArchived(uid, arch) },
+                                        onAcceptRequest = { uid -> viewModel.acceptMessageRequest(uid) },
+                                        onDeclineRequest = { uid -> viewModel.declineMessageRequest(uid) },
+                                        onOpenSavedMessages = { showSavedMessages = true },
                                         onToggleWorkFolder = { uid -> viewModel.toggleWorkFolder(uid) },
                                         onOpenMajlis = { m ->
                                             viewModel.selectMajlis(m.id)
@@ -847,11 +1249,21 @@ private fun AuthenticatedMajlisApp(
                                             )
                                         },
                                         onQuickStatusChange = { status -> viewModel.updateStatusQuick(status) },
-                                        onPublishStory = { text, img, bg -> viewModel.publishStory(text, img, bg) },
+                                        onPublishStory = { text, img, bg, video, dur -> viewModel.publishStory(text, img, bg, video, dur) },
                                         onDeleteStory = { id -> viewModel.deleteStory(id) },
+                                        observeStoryViewers = { id -> viewModel.observeStoryViewers(id) },
+                                        onStoryViewed = { s -> viewModel.recordStoryView(s) },
+                                        onStoryReact = { s, emoji -> viewModel.reactToStory(s, emoji) },
+                                        onStoryReply = { s, text -> viewModel.replyToStory(s, text) },
                                         onOpenAiAssistant = { viewModel.openAiAssistant() },
                                         onOpenRoomsTab = { viewModel.selectTab(MajlisTab.SERVERS) },
-                                        onOpenSettingsTab = { viewModel.selectTab(MajlisTab.SETTINGS) }
+                                        onOpenSettingsTab = { viewModel.selectTab(MajlisTab.SETTINGS) },
+                                        globalAnnouncement = globalAnnouncement,
+                                        lockedChatUids = lockedChatUids,
+                                        isDecoyMode = isDecoyMode,
+                                        onToggleLockChat = { uid -> viewModel.toggleLockedChat(uid) },
+                                        onFetchPeekMessages = { tid -> viewModel.fetchPeekMessages(tid) },
+                                        onQuickStatusText = { st -> viewModel.setActivityStatus(st) }
                                     )
 
                                     MajlisTab.CALLS -> CallsScreen(
@@ -880,8 +1292,15 @@ private fun AuthenticatedMajlisApp(
                                             if (!com.example.calls.WebRtcCallEngine.hasMicPermission(context)) {
                                                 micOnlyPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
-                                            viewModel.startCall(peer)
-                                            viewModel.emitFeedback("تم بدء مكالمة صوتية (مكالمات الفيديو قيد التطوير)")
+                                            if (viewModel.isZegoConfigured &&
+                                                !com.example.calls.ZegoCallEngine.hasCameraPermission(context)
+                                            ) {
+                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                            viewModel.startCall(peer, startWithVideo = viewModel.isZegoConfigured)
+                                            if (!viewModel.isZegoConfigured) {
+                                                viewModel.emitFeedback("تم بدء مكالمة صوتية — أضف مفاتيح ZegoCloud في لوحة Secrets للفيديو")
+                                            }
                                         },
                                         onOpenActiveCallScreen = { viewModel.openActiveCallScreen() },
                                         onJoinVoiceChannel = { ch ->
@@ -907,6 +1326,8 @@ private fun AuthenticatedMajlisApp(
                                         onOpenChat = { uid -> viewModel.openDirectChat(uid) },
                                         onOpenRoomsTab = { viewModel.selectTab(MajlisTab.SERVERS) },
                                         onOpenSettings = { viewModel.selectTab(MajlisTab.SETTINGS) },
+                                        stories = allStories,
+                                        onOpenAiAssistant = { viewModel.openAiAssistant() },
                                         onToggleFavorite = { uid -> viewModel.toggleFavorite(uid) },
                                         onQuickStatusChange = { status -> viewModel.updateStatusQuick(status) }
                                     )
@@ -926,10 +1347,19 @@ private fun AuthenticatedMajlisApp(
                                         appLockEnabled = appLockEnabled,
                                         biometricEnabled = biometricEnabled,
                                         dataSaverMode = dataSaverMode,
+                                        soundEffectsEnabled = soundEffectsEnabled,
+                                        quietModeEnabled = quietModeEnabled,
+                                        hideNotifPreview = hideNotifPreview,
+                                        activityStatus = activityStatus,
                                         onSelectAccent = { key -> viewModel.setAccent(key) },
                                         onSelectIconStyle = { style -> viewModel.setIconStyle(context, style) },
                                         onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
                                         onToggleDataSaver = { enabled -> viewModel.setDataSaverMode(enabled) },
+                                        onToggleSoundEffects = { enabled -> viewModel.setSoundEffectsEnabled(enabled) },
+                                        onToggleQuietMode = { enabled -> viewModel.setQuietModeEnabled(enabled) },
+                                        onToggleHideNotifPreview = { enabled -> viewModel.setHideNotifPreview(enabled) },
+                                        onSetActivityStatus = { status -> viewModel.setActivityStatus(status) },
+                                        observeMyArchivedStories = { viewModel.observeMyArchivedStories() },
                                         onSaveProfile = { n, b, s -> viewModel.updateProfile(n, b, s) },
                                         onUpdatePreferences = { r, bg -> viewModel.updatePreferences(context, r, bg) },
                                         onEnableAppLock = { pin ->
@@ -945,6 +1375,13 @@ private fun AuthenticatedMajlisApp(
                                             appLockManager.setBiometricEnabled(enabled)
                                         },
                                         onUnblockUser = { targetUid -> viewModel.unblockUser(targetUid) },
+                                        onOpenRoomsTab = { viewModel.selectTab(MajlisTab.SERVERS) },
+                                        onOpenChatsTab = { viewModel.selectTab(MajlisTab.MESSAGES) },
+                                        onOpenSavedMessages = { showSavedMessages = true },
+                                        onOpenAiAssistant = { viewModel.openAiAssistant() },
+                                        onOpenChat = { uid -> viewModel.openDirectChat(uid) },
+                                        currentUserId = firebaseUser.uid,
+                                        allProfiles = allProfiles,
                                         onSignOut = {
                                             ScreenShareService.stop(context)
                                             signOutUser(
@@ -952,14 +1389,113 @@ private fun AuthenticatedMajlisApp(
                                                 scope = scope,
                                                 onBeforeSignOut = { viewModel.cleanupBeforeSignOut(context) }
                                             )
-                                        }
+                                        },
+                                        chatFontScale = chatFontScale,
+                                        onSetChatFontScale = { scale -> viewModel.setChatFontScale(scale) },
+                                        hasDecoyPin = appLockManager.hasDecoyPin(),
+                                        onSetDecoyPin = { pin ->
+                                            appLockManager.setDecoyPin(pin)
+                                            viewModel.emitFeedback("تم حفظ رمز PIN الوهمي")
+                                        },
+                                        onClearDecoyPin = {
+                                            appLockManager.clearDecoyPin()
+                                            viewModel.emitFeedback("تمت إزالة رمز PIN الوهمي")
+                                        },
+                                        dataUsageSentBytes = dataUsageSentBytes,
+                                        dataUsageRecvBytes = dataUsageRecvBytes,
+                                        onResetDataUsage = { viewModel.resetDataUsage() },
+                                        onExportBackup = { viewModel.exportBackupCode() },
+                                        onImportBackup = { code -> viewModel.importBackupCode(code) },
+                                        voiceBioBase64 = myProfile?.voiceBioBase64.orEmpty(),
+                                        onSaveVoiceBio = { b64 -> viewModel.saveVoiceBio(b64) },
+                                        openToChatActive = (myProfile?.openToChatUntilMillis ?: 0L) > System.currentTimeMillis(),
+                                        onToggleOpenToChat = { en -> viewModel.toggleOpenToChat(en) },
+                                        selectiveGhostAllowedUids = selectiveGhostAllowedUids,
+                                        onToggleGhostAllowed = { uid -> viewModel.toggleGhostAllowed(uid) },
+                                        inviteReferrals = inviteReferrals
                                     )
                                 }
                             }
                         }
                     }
+                    }
                 }
             }
+        }
+
+        // Draggable Floating Mini Call Window when minimized during an active call
+        val minimizedCall = activeCallBanner
+        if (minimizedCall != null && (minimizedCall.status == "answered" || minimizedCall.status == "ringing") && activeRoute !is ActiveRoute.ActiveCall) {
+            val isIncoming = minimizedCall.calleeId == firebaseUser.uid
+            val callerName = if (isIncoming) minimizedCall.callerName else minimizedCall.calleeName
+            Surface(
+                color = Color(0xFF102A1E),
+                shape = RoundedCornerShape(18.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .offset { IntOffset(miniCallOffsetX.roundToInt(), miniCallOffsetY.roundToInt()) }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            miniCallOffsetX += drag.x
+                            miniCallOffsetY += drag.y
+                        }
+                    }
+                    .clickable { viewModel.openActiveCallScreen() }
+                    .testTag("floating_mini_call_window")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("📞", fontSize = 16.sp)
+                    Text(callerName.ifBlank { "مكالمة جارية" }, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("• فتح", color = Color(0xFF34D399), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // Real-time App Update Dialog from Firestore app_settings/version
+        val vc = versionConfig
+        val currentVersion = BuildConfig.VERSION_NAME
+        if (vc != null && vc.latest_version.isNotBlank() && vc.latest_version != currentVersion && dismissedUpdateVersion != vc.latest_version) {
+            AlertDialog(
+                onDismissRequest = { dismissedUpdateVersion = vc.latest_version },
+                containerColor = Color(0xFF1C1C22),
+                title = { Text("تحديث جديد متوفر (${vc.latest_version})", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        vc.update_notes.ifBlank { "يتوفر إصدار أحدث من تطبيق مجلس بتحسينات جديدة." },
+                        color = Color(0xFFD1D5DB)
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = { dismissedUpdateVersion = vc.latest_version }) { Text("لاحقاً", color = Color(0xFF9CA3AF)) }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (vc.download_url.isNotBlank()) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vc.download_url)))
+                                }
+                            }
+                            dismissedUpdateVersion = vc.latest_version
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0084FF))
+                    ) { Text("تحديث الآن", fontWeight = FontWeight.Bold) }
+                }
+            )
+        }
+
+        if (showSavedMessages) {
+            SavedMessagesScreen(
+                notes = savedMessages,
+                onAddNote = { viewModel.addSavedNote(it) },
+                onDeleteNote = { viewModel.removeSavedNote(it) },
+                onBack = { showSavedMessages = false }
+            )
         }
 
         if (appLockEnabled && isAppLocked) {

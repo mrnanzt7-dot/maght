@@ -11,6 +11,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import com.google.firebase.firestore.snapshots
@@ -280,6 +281,18 @@ class MajlisRepository(
             }
             .logStreamErrors(uid, OperationType.LIST, "majlises/$majlisId/channels/$channelId/voice_members")
 
+    fun observeScreenFrames(majlisId: String, channelId: String, uid: String): Flow<List<ScreenShareFrame>> =
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("screen_frames")
+            .whereArrayContains("memberUids", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(ScreenShareFrame::class.java, estimate)
+                    .sortedByDescending { it.seq }
+            }
+            .logStreamErrors(uid, OperationType.LIST, "majlises/$majlisId/channels/$channelId/screen_frames")
+
     fun observeDirectThreads(uid: String): Flow<List<DirectThread>> =
         db.collection("direct_threads")
             .whereArrayContains("participantUids", uid)
@@ -348,15 +361,25 @@ class MajlisRepository(
         profile: PublicProfile,
         text: String,
         imageBase64: String = "",
-        bgColorKey: String = "pine"
+        bgColorKey: String = "ocean",
+        videoBase64: String = "",
+        videoDurationSec: Long = 0L
     ): Result<Unit> = try {
         val uid = requireUserId()
         val cleanText = text.trim().take(280)
-        require(cleanText.isNotEmpty() || imageBase64.isNotBlank()) { "أضف نصاً أو صورة للقصة" }
+        require(cleanText.isNotEmpty() || imageBase64.isNotBlank() || videoBase64.isNotBlank()) {
+            "أضف نصاً أو صورة أو فيديو للقصة"
+        }
+        val mediaType = when {
+            videoBase64.isNotBlank() -> "video"
+            imageBase64.isNotBlank() -> "image"
+            else -> "text"
+        }
         val data = mutableMapOf<String, Any>(
             "userId" to uid,
             "authorName" to profile.displayName.ifBlank { "عضو مجلس" }.take(50),
             "bgColorKey" to bgColorKey.take(24),
+            "mediaType" to mediaType,
             "expiresAtMillis" to (System.currentTimeMillis() + 86_400_000L),
             "createdAt" to FieldValue.serverTimestamp()
         )
@@ -366,12 +389,78 @@ class MajlisRepository(
             require(imageBase64.length <= 260_000) { "حجم الصورة كبير جداً" }
             data["imageBase64"] = imageBase64
         }
+        if (videoBase64.isNotBlank()) {
+            require(videoBase64.length <= 650_000) { "حجم الفيديو كبير جداً، اختر مقطعاً أقصر أو أصغر من 450 ك.ب" }
+            require(imageBase64.length + videoBase64.length <= 800_000) { "حجم الوسائط كبير جداً، اختر فيديو أصغر" }
+            data["videoBase64"] = videoBase64
+            data["videoDurationSec"] = videoDurationSec.coerceIn(0L, 120L)
+        }
         db.collection("stories").document(safeId("st")).set(data).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "stories")
+        Result.failure(e)
+    }
+
+    fun observeStoryViewers(storyId: String, ownerUid: String): Flow<List<StoryViewer>> =
+        db.collection("stories").document(storyId)
+            .collection("viewers")
+            .whereEqualTo("storyOwnerId", ownerUid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(StoryViewer::class.java, estimate)
+                    .sortedByDescending { it.viewedAt ?: Timestamp(0, 0) }
+            }
+            .logStreamErrors(ownerUid, OperationType.LIST, "stories/$storyId/viewers")
+
+    suspend fun recordStoryView(story: StoryItem, viewer: PublicProfile): Result<Unit> = try {
+        val uid = requireUserId()
+        if (story.id.isBlank() || story.userId.isBlank() || story.userId == uid) {
+            return Result.success(Unit)
+        }
+        val data = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "storyOwnerId" to story.userId,
+            "displayName" to viewer.displayName.ifBlank { "عضو مجلس" }.take(50),
+            "viewedAt" to FieldValue.serverTimestamp()
+        )
+        if (viewer.photoUrl.isNotBlank()) data["photoUrl"] = viewer.photoUrl.take(500)
+        db.collection("stories").document(story.id)
+            .collection("viewers").document(uid)
+            .set(data, com.google.firebase.firestore.SetOptions.merge())
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "stories/${story.id}/viewers")
+        Result.failure(e)
+    }
+
+    suspend fun reactToStory(story: StoryItem, viewer: PublicProfile, emoji: String): Result<Unit> = try {
+        val uid = requireUserId()
+        if (story.id.isBlank() || story.userId.isBlank() || story.userId == uid) {
+            return Result.success(Unit)
+        }
+        val data = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "storyOwnerId" to story.userId,
+            "displayName" to viewer.displayName.ifBlank { "عضو مجلس" }.take(50),
+            "reaction" to emoji.take(16),
+            "viewedAt" to FieldValue.serverTimestamp()
+        )
+        if (viewer.photoUrl.isNotBlank()) data["photoUrl"] = viewer.photoUrl.take(500)
+        db.collection("stories").document(story.id)
+            .collection("viewers").document(uid)
+            .set(data, com.google.firebase.firestore.SetOptions.merge())
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "stories/${story.id}/viewers")
         Result.failure(e)
     }
 
@@ -656,6 +745,25 @@ class MajlisRepository(
         Result.failure(e)
     }
 
+    suspend fun restoreDirectMessage(threadId: String, messageId: String, originalBody: String): Result<Unit> = try {
+        requireUserId()
+        val clean = originalBody.ifBlank { "رسالة" }.take(1500)
+        db.collection("direct_threads").document(threadId)
+            .collection("messages").document(messageId).update(
+                mapOf(
+                    "body" to clean,
+                    "deleted" to false,
+                    "editedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "direct_threads/$threadId/messages/$messageId")
+        Result.failure(e)
+    }
+
     suspend fun editChannelMessage(
         majlisId: String,
         channelId: String,
@@ -702,6 +810,138 @@ class MajlisRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId/channels/$channelId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun restoreChannelMessage(
+        majlisId: String,
+        channelId: String,
+        messageId: String,
+        originalBody: String
+    ): Result<Unit> = try {
+        requireUserId()
+        val clean = originalBody.ifBlank { "رسالة" }.take(1500)
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("messages").document(messageId).update(
+                mapOf(
+                    "body" to clean,
+                    "deleted" to false,
+                    "editedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId/channels/$channelId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    fun observeMyArchivedStories(uid: String): Flow<List<StoryItem>> =
+        db.collection("stories")
+            .whereGreaterThan("expiresAtMillis", 0L)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(StoryItem::class.java, estimate)
+                    .filter { it.userId == uid }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .logStreamErrors(uid, OperationType.LIST, "stories_archive")
+
+    suspend fun updateActivityAndQuietMode(activityStatus: String, quietMode: Boolean): Result<Unit> = try {
+        val uid = requireUserId()
+        db.collection("profiles").document(uid).update(
+            mapOf(
+                "activityStatus" to activityStatus.trim().take(40),
+                "quietMode" to quietMode,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "profiles/$uidOrAnon")
+        Result.failure(e)
+    }
+
+    suspend fun setMajlisBroadcast(majlisId: String, isBroadcast: Boolean): Result<Unit> = try {
+        requireUserId()
+        db.collection("majlises").document(majlisId).update(
+            mapOf(
+                "isBroadcast" to isBroadcast,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId")
+        Result.failure(e)
+    }
+
+    fun observeDirectWhiteboard(threadId: String, uid: String): Flow<WhiteboardState?> =
+        db.collection("direct_threads").document(threadId)
+            .collection("whiteboards").document("shared")
+            .snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(WhiteboardState::class.java, estimate) else null }
+            .logStreamErrors(uid, OperationType.GET, "direct_threads/$threadId/whiteboards/shared")
+
+    suspend fun saveDirectWhiteboard(threadId: String, otherUid: String, strokesJson: String): Result<Unit> = try {
+        val uid = requireUserId()
+        val members = listOf(uid, otherUid).sorted()
+        db.collection("direct_threads").document(threadId)
+            .collection("whiteboards").document("shared")
+            .set(
+                mapOf(
+                    "strokesJson" to strokesJson.take(180_000),
+                    "updatedBy" to uid,
+                    "memberUids" to members,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "direct_threads/$threadId/whiteboards/shared")
+        Result.failure(e)
+    }
+
+    fun observeChannelWhiteboard(majlisId: String, channelId: String, uid: String): Flow<WhiteboardState?> =
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("whiteboards").document("shared")
+            .snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(WhiteboardState::class.java, estimate) else null }
+            .logStreamErrors(uid, OperationType.GET, "majlises/$majlisId/channels/$channelId/whiteboards/shared")
+
+    suspend fun saveChannelWhiteboard(
+        majlisId: String,
+        channelId: String,
+        memberUids: List<String>,
+        strokesJson: String
+    ): Result<Unit> = try {
+        val uid = requireUserId()
+        val members = (memberUids + uid).filter { it.isNotBlank() }.distinct().take(50)
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("whiteboards").document("shared")
+            .set(
+                mapOf(
+                    "strokesJson" to strokesJson.take(180_000),
+                    "updatedBy" to uid,
+                    "memberUids" to members,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId/channels/$channelId/whiteboards/shared")
         Result.failure(e)
     }
 
@@ -886,10 +1126,29 @@ class MajlisRepository(
 
     // --- Majlis & Channel Mutations ---
 
+    suspend fun renameMajlis(majlisId: String, newName: String): Result<Unit> = try {
+        requireUserId()
+        val cleanName = newName.trim().take(60)
+        require(cleanName.isNotEmpty()) { "اسم المجموعة مطلوب" }
+        db.collection("majlises").document(majlisId).update(
+            mapOf(
+                "name" to cleanName,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId")
+        Result.failure(e)
+    }
+
     suspend fun createMajlis(
         name: String,
         description: String,
-        iconKey: String
+        iconKey: String,
+        initialMemberUids: List<String> = emptyList()
     ): Result<String> = try {
         val uid = requireUserId()
         val cleanName = name.trim().take(60)
@@ -898,6 +1157,7 @@ class MajlisRepository(
         val majlisId = safeId("mj")
         val inviteCode = generateInviteCode()
         val majlisRef = db.collection("majlises").document(majlisId)
+        val members = (listOf(uid) + initialMemberUids).filter { it.isNotBlank() }.distinct().take(50)
 
         majlisRef.set(
             mapOf(
@@ -906,7 +1166,7 @@ class MajlisRepository(
                 "description" to description.trim().take(240),
                 "inviteCode" to inviteCode,
                 "iconKey" to safeIcon,
-                "memberUids" to listOf(uid),
+                "memberUids" to members,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -928,8 +1188,8 @@ class MajlisRepository(
                 "majlisId" to majlisId,
                 "name" to "العام",
                 "kind" to "text",
-                "topic" to "قناة النقاش الرئيسية",
-                "memberUids" to listOf(uid),
+                "topic" to "محادثة المجموعة",
+                "memberUids" to members,
                 "createdBy" to uid,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -939,10 +1199,10 @@ class MajlisRepository(
         majlisRef.collection("channels").document(safeId("vc")).set(
             mapOf(
                 "majlisId" to majlisId,
-                "name" to "ديوانية الصوت",
+                "name" to "المكالمة الجماعية",
                 "kind" to "voice",
-                "topic" to "غرفة صوتية للمحادثات المباشرة",
-                "memberUids" to listOf(uid),
+                "topic" to "غرفة صوت وفيديو للمجموعة",
+                "memberUids" to members,
                 "createdBy" to uid,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -950,6 +1210,124 @@ class MajlisRepository(
         ).await()
 
         Result.success(majlisId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "majlises")
+        Result.failure(e)
+    }
+
+    data class CreatedGroup(
+        val majlisId: String,
+        val textChannelId: String,
+        val voiceChannelId: String
+    )
+
+    suspend fun createGroupWithInvite(
+        name: String,
+        creator: PublicProfile,
+        memberProfiles: List<PublicProfile>,
+        startCallType: String? = null // "video" | "audio" | null
+    ): Result<CreatedGroup> = try {
+        val uid = requireUserId()
+        val cleanName = name.trim().take(60).ifBlank { "مجموعة جديدة" }
+        val majlisId = safeId("mj")
+        val textChannelId = safeId("ch")
+        val voiceChannelId = safeId("vc")
+        val inviteCode = generateInviteCode()
+        val members = (listOf(uid) + memberProfiles.map { it.userId }).filter { it.isNotBlank() }.distinct().take(50)
+
+        val majlisRef = db.collection("majlises").document(majlisId)
+        majlisRef.set(
+            mapOf(
+                "ownerId" to uid,
+                "name" to cleanName,
+                "description" to "محادثة ومكالمة جماعية",
+                "inviteCode" to inviteCode,
+                "iconKey" to "mic",
+                "memberUids" to members,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        db.collection("majlis_invites").document(inviteCode).set(
+            mapOf(
+                "inviteCode" to inviteCode,
+                "majlisId" to majlisId,
+                "majlisName" to cleanName,
+                "ownerId" to uid,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        val textRef = majlisRef.collection("channels").document(textChannelId)
+        textRef.set(
+            mapOf(
+                "majlisId" to majlisId,
+                "name" to "العام",
+                "kind" to "text",
+                "topic" to "محادثة المجموعة",
+                "memberUids" to members,
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        majlisRef.collection("channels").document(voiceChannelId).set(
+            mapOf(
+                "majlisId" to majlisId,
+                "name" to "المكالمة الجماعية",
+                "kind" to "voice",
+                "topic" to "غرفة صوت وفيديو للمجموعة",
+                "memberUids" to members,
+                "createdBy" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        val addedNames = memberProfiles.joinToString("، ") { it.displayName.substringBefore(" ") }
+        val systemText = if (addedNames.isNotBlank()) {
+            "تمت إضافة $addedNames بواسطة ${creator.displayName.ifBlank { "عضو مجلس" }} في المجموعة."
+        } else {
+            "تم إنشاء المجموعة بواسطة ${creator.displayName.ifBlank { "عضو مجلس" }}."
+        }
+        val sysMsgId = safeId("msg")
+        textRef.collection("messages").document(sysMsgId).set(
+            mapOf(
+                "majlisId" to majlisId,
+                "channelId" to textChannelId,
+                "senderId" to uid,
+                "senderName" to creator.displayName.ifBlank { "عضو مجلس" }.take(50),
+                "body" to systemText.take(200),
+                "kind" to "system",
+                "memberUids" to members,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        if (startCallType != null) {
+            val callLabel = if (startCallType == "video") "مكالمة فيديو جماعية" else "مكالمة صوتية جماعية"
+            val callLogId = safeId("msg")
+            val callPayload = mutableMapOf<String, Any>(
+                "majlisId" to majlisId,
+                "channelId" to textChannelId,
+                "senderId" to uid,
+                "senderName" to creator.displayName.ifBlank { "عضو مجلس" }.take(50),
+                "body" to callLabel,
+                "kind" to "call_log",
+                "memberUids" to members,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (creator.photoUrl.isNotBlank()) {
+                callPayload["senderPhoto"] = creator.photoUrl.take(500)
+            }
+            textRef.collection("messages").document(callLogId).set(callPayload).await()
+        }
+
+        Result.success(CreatedGroup(majlisId, textChannelId, voiceChannelId))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1043,12 +1421,13 @@ class MajlisRepository(
         media: EncodedMediaPayload? = null,
         location: LocationAttachment? = null,
         disappearAfterSec: Long = 0L,
-        effect: String = ""
+        effect: String = "",
+        spoiler: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUserId()
         val cleanBody = body.trim().take(1500)
         require(cleanBody.isNotEmpty()) { "الرسالة فارغة" }
-        val safeKind = if (kind in listOf("text", "call_log", "system", "voice", "image", "file", "location")) kind else "text"
+        val safeKind = if (kind in listOf("text", "call_log", "system", "voice", "image", "file", "location", "poll", "event", "sticker")) kind else "text"
 
         val data = mutableMapOf<String, Any>(
             "majlisId" to majlis.id,
@@ -1083,6 +1462,9 @@ class MajlisRepository(
         if (effect.isNotBlank()) {
             data["effect"] = effect.take(24)
         }
+        if (spoiler) {
+            data["spoiler"] = true
+        }
         if (disappearAfterSec > 0L) {
             data["expiresAtMillis"] = System.currentTimeMillis() + disappearAfterSec.coerceIn(10L, 86_400L) * 1000L
         }
@@ -1109,19 +1491,23 @@ class MajlisRepository(
         media: EncodedMediaPayload? = null,
         location: LocationAttachment? = null,
         disappearAfterSec: Long = 0L,
-        effect: String = ""
+        effect: String = "",
+        spoiler: Boolean = false
     ): Result<String> = try {
         val uid = requireUserId()
         require(otherUid.isNotBlank() && otherUid != uid) { "مستلم غير صالح" }
         val cleanBody = body.trim().take(1500)
         require(cleanBody.isNotEmpty()) { "الرسالة فارغة" }
-        val safeKind = if (kind in listOf("text", "call_log", "voice", "image", "file", "location")) kind else "text"
+        val safeKind = if (kind in listOf("text", "call_log", "voice", "image", "file", "location", "poll", "event", "sticker")) kind else "text"
         val preview = when (safeKind) {
             "voice" -> "رسالة صوتية"
             "image" -> "صورة"
             "file" -> media?.name?.ifBlank { "ملف" } ?: "ملف"
             "location" -> "موقع مباشر"
-            else -> cleanBody
+            "poll" -> "استطلاع رأي"
+            "event" -> "حدث جديد"
+            "sticker" -> "ملصق متحرك"
+            else -> if (spoiler) "رسالة مخفية" else cleanBody
         }.take(200)
 
         val participants = listOf(uid, otherUid).sorted()
@@ -1183,6 +1569,9 @@ class MajlisRepository(
         }
         if (effect.isNotBlank()) {
             msgData["effect"] = effect.take(24)
+        }
+        if (spoiler) {
+            msgData["spoiler"] = true
         }
         if (disappearAfterSec > 0L) {
             msgData["expiresAtMillis"] = System.currentTimeMillis() + disappearAfterSec.coerceIn(10L, 86_400L) * 1000L
@@ -1274,8 +1663,30 @@ class MajlisRepository(
 
     private val uidOrAnon: String get() = auth.currentUser?.uid ?: "unauth"
 
+    suspend fun clearScreenFrame(majlisId: String, channelId: String): Result<Unit> = try {
+        val uid = requireUserId()
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("screen_frames").document(uid)
+            .delete()
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "screen_frames")
+        Result.failure(e)
+    }
+
     suspend fun leaveVoiceRoom(majlisId: String, channelId: String): Result<Unit> = try {
         val uid = requireUserId()
+        runCatching {
+            db.collection("majlises").document(majlisId)
+                .collection("channels").document(channelId)
+                .collection("screen_frames").document(uid)
+                .delete()
+                .await()
+        }
         db.collection("majlises").document(majlisId)
             .collection("channels").document(channelId)
             .collection("voice_members").document(uid)
@@ -1352,6 +1763,105 @@ class MajlisRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.UPDATE, "calls/$callId")
         Result.failure(e)
+    }
+
+    // --- Remote Config, Updates, Announcements, Games, Voice Bio ---
+
+    fun observeVersionConfig(): Flow<AppVersionConfig?> =
+        db.collection("app_settings").document("version")
+            .snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(AppVersionConfig::class.java) else null }
+            .logStreamErrors("system", OperationType.GET, "app_settings/version")
+
+    fun observeLiveConfig(): Flow<LiveRemoteConfig?> =
+        db.collection("app_settings").document("live_config")
+            .snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(LiveRemoteConfig::class.java) else null }
+            .logStreamErrors("system", OperationType.GET, "app_settings/live_config")
+
+    fun observeGlobalAnnouncement(): Flow<GlobalAnnouncement?> =
+        db.collection("announcements").document("global")
+            .snapshots()
+            .map { snap -> if (snap.exists()) snap.toObject(GlobalAnnouncement::class.java) else null }
+            .logStreamErrors("system", OperationType.GET, "announcements/global")
+
+    suspend fun updateDirectGameBody(threadId: String, messageId: String, nextBody: String): Result<Unit> = try {
+        requireUserId()
+        db.collection("direct_threads").document(threadId)
+            .collection("messages").document(messageId)
+            .update("body", nextBody.take(1500))
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "direct_threads/$threadId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun updateChannelGameBody(
+        majlisId: String,
+        channelId: String,
+        messageId: String,
+        nextBody: String
+    ): Result<Unit> = try {
+        requireUserId()
+        db.collection("majlises").document(majlisId)
+            .collection("channels").document(channelId)
+            .collection("messages").document(messageId)
+            .update("body", nextBody.take(1500))
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "majlises/$majlisId/channels/$channelId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun updateVoiceBio(base64: String): Result<Unit> = try {
+        val uid = requireUserId()
+        db.collection("profiles").document(uid).update(
+            mapOf(
+                "voiceBioBase64" to base64.take(94_000),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "profiles/$uidOrAnon")
+        Result.failure(e)
+    }
+
+    suspend fun setOpenToChat(untilMillis: Long): Result<Unit> = try {
+        val uid = requireUserId()
+        db.collection("profiles").document(uid).update(
+            mapOf(
+                "openToChatUntilMillis" to untilMillis.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "profiles/$uidOrAnon")
+        Result.failure(e)
+    }
+
+    suspend fun fetchDirectPreviewMessages(threadId: String, limitCount: Long = 4L): List<DirectMessage> = try {
+        db.collection("direct_threads").document(threadId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .get()
+            .await()
+            .toObjects(DirectMessage::class.java, estimate)
+            .reversed()
+    } catch (_: Exception) {
+        emptyList()
     }
 
     companion object {

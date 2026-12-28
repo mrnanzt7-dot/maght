@@ -40,6 +40,7 @@ class CallActionReceiver : BroadcastReceiver() {
             }
 
             MajlisNotificationHelper.ACTION_END_CALL -> {
+                ZegoCallEngine.stopCall()
                 WebRtcCallEngine.stopCall(context)
                 VoiceEvents.emitEndRequested()
                 ActiveVoiceService.stop(context)
@@ -47,11 +48,12 @@ class CallActionReceiver : BroadcastReceiver() {
             }
 
             MajlisNotificationHelper.ACTION_TOGGLE_MUTE -> {
-                val next = if (WebRtcCallEngine.activeCallId.value != null) {
-                    !WebRtcCallEngine.isMuted.value
-                } else {
-                    !VoiceAudioEngine.muted.value
+                val next = when {
+                    ZegoCallEngine.activeCallId.value != null -> !ZegoCallEngine.isMuted.value
+                    WebRtcCallEngine.activeCallId.value != null -> !WebRtcCallEngine.isMuted.value
+                    else -> !VoiceAudioEngine.muted.value
                 }
+                ZegoCallEngine.setMuted(next)
                 WebRtcCallEngine.setMuted(next)
                 VoiceAudioEngine.setMuted(next)
                 VoiceEvents.emitMuteToggled(next)

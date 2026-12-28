@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,31 +35,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MarkEmailUnread
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -68,30 +73,43 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
 import com.example.data.ArabicTimeFormatter
 import com.example.data.CallSignal
 import com.example.data.Channel
@@ -104,19 +122,23 @@ import com.example.data.UiState
 import com.example.ui.components.AvatarCircle
 import com.example.ui.theme.CoralDestructive
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.MajlisOutline
-import com.example.ui.theme.MajlisOutlineSubtle
-import com.example.ui.theme.MajlisSurface
-import com.example.ui.theme.MajlisSurfaceHigh
-import com.example.ui.theme.MajlisSurfaceHighest
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.StatusDnd
-import com.example.ui.theme.StatusOffline
 import com.example.ui.theme.StatusOnline
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 import kotlinx.coroutines.delay
+
+// Exact dark OLED surface tokens matched to the user's reference design
+private val OledBlack = Color(0xFF000000)
+private val SearchPillBg = Color(0xFF262626)
+private val SearchHintColor = Color(0xFF9BA0A6)
+private val NotePillBg = Color(0xFF323234)
+private val AddStoryBadgeBg = Color(0xFF303032)
+private val ActiveCallPillBg = Color(0xFF1E8E4E)
+private val LastActivePillBg = Color(0xFF142A1B)
+private val LastActivePillText = Color(0xFF5EE07F)
+private val MessengerBlue = Color(0xFF0084FF)
+private val RowSubtitleGray = Color(0xFFA8ABB0)
+private val StoryLabelColor = Color(0xFFE4E6EB)
+private val RedBadgeColor = Color(0xFFFF3B30)
+private val AiFabBg = Color(0xFF222224)
 
 private data class HomeChatRow(
     val uid: String,
@@ -125,23 +147,30 @@ private data class HomeChatRow(
     val timeLabel: String,
     val photoUrl: String,
     val status: String,
+    val lastActivePill: String = "",
     val isUnreadHighlight: Boolean,
     val lastSenderIsMe: Boolean = false,
     val lastMessageRead: Boolean = false,
     val isFavorite: Boolean,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val isRequest: Boolean = false,
     val isWork: Boolean = false,
+    val isMissedCallReplyPrompt: Boolean = false,
+    val isThumbsUpOnly: Boolean = false,
     val draftText: String = "",
     val profile: PublicProfile?,
     val threadId: String? = null
 )
 
-private enum class InboxFilter(val label: String) {
-    ALL("الكل"),
-    UNREAD("غير مقروءة"),
-    GROUPS("المجموعات"),
-    WORK("العمل"),
-    ONLINE("متصل الآن"),
-    FAVORITES("المفضلون")
+private fun formatLastActiveShort(profile: PublicProfile?): String {
+    val millis = profile?.lastSeenAt?.toDate()?.time ?: return ""
+    val diffMin = ((System.currentTimeMillis() - millis) / 60_000L).coerceAtLeast(1L)
+    return when {
+        diffMin < 60L -> "${diffMin} د"
+        diffMin < 1440L -> "${diffMin / 60L} س"
+        else -> ""
+    }
 }
 
 @Composable
@@ -151,6 +180,10 @@ fun DirectMessagesScreen(
     threadsState: UiState<List<DirectThread>>,
     callsState: UiState<List<CallSignal>> = UiState.Success(emptyList()),
     favoriteUids: Set<String> = emptySet(),
+    pinnedChatUids: Set<String> = emptySet(),
+    archivedUids: Set<String> = emptySet(),
+    acceptedRequestUids: Set<String> = emptySet(),
+    savedMessagesCount: Int = 0,
     workUids: Set<String> = emptySet(),
     drafts: Map<String, String> = emptyMap(),
     nicknames: Map<String, String> = emptyMap(),
@@ -164,6 +197,11 @@ fun DirectMessagesScreen(
     onOpenChat: (String) -> Unit,
     onCallMember: (PublicProfile) -> Unit,
     onToggleFavorite: (String) -> Unit = {},
+    onTogglePinChat: (String) -> Unit = {},
+    onSetArchived: (String, Boolean) -> Unit = { _, _ -> },
+    onAcceptRequest: (String) -> Unit = {},
+    onDeclineRequest: (String) -> Unit = {},
+    onOpenSavedMessages: () -> Unit = {},
     onToggleWorkFolder: (String) -> Unit = {},
     onOpenMajlis: (Majlis) -> Unit = {},
     onJoinVoiceChannel: (Channel) -> Unit = {},
@@ -173,23 +211,39 @@ fun DirectMessagesScreen(
     onOpenActiveCallScreen: () -> Unit = {},
     onUpdateNote: (String) -> Unit = {},
     onQuickStatusChange: (String) -> Unit = {},
-    onPublishStory: (String, String, String) -> Unit = { _, _, _ -> },
+    onPublishStory: (String, String, String, String, Long) -> Unit = { _, _, _, _, _ -> },
     onDeleteStory: (String) -> Unit = {},
+    observeStoryViewers: (String) -> kotlinx.coroutines.flow.Flow<List<com.example.data.StoryViewer>> = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+    onStoryViewed: (StoryItem) -> Unit = {},
+    onStoryReact: (StoryItem, String) -> Unit = { _, _ -> },
+    onStoryReply: (StoryItem, String) -> Unit = { _, _ -> },
     onOpenAiAssistant: () -> Unit = {},
     onOpenRoomsTab: () -> Unit = {},
-    onOpenSettingsTab: () -> Unit = {}
+    onOpenSettingsTab: () -> Unit = {},
+    globalAnnouncement: com.example.data.GlobalAnnouncement? = null,
+    lockedChatUids: Set<String> = emptySet(),
+    isDecoyMode: Boolean = false,
+    onToggleLockChat: (String) -> Unit = {},
+    onFetchPeekMessages: (suspend (String) -> List<com.example.data.DirectMessage>)? = null,
+    onQuickStatusText: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val onPrimary = MaterialTheme.colorScheme.onPrimary
+    var showLockedOnly by remember { mutableStateOf(false) }
+    var unreadOnlyFilter by remember { mutableStateOf(false) }
+    var dismissedAnnText by remember { mutableStateOf("") }
+    var peekRow by remember { mutableStateOf<HomeChatRow?>(null) }
+    var peekLoading by remember { mutableStateOf(false) }
+    var peekMessages by remember { mutableStateOf<List<com.example.data.DirectMessage>>(emptyList()) }
 
     var query by remember { mutableStateOf("") }
-    var activeFilter by remember { mutableStateOf(InboxFilter.ALL) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var showComposeDialog by remember { mutableStateOf(false) }
-    var showStatusMenu by remember { mutableStateOf(false) }
+    var showArchivedDialog by remember { mutableStateOf(false) }
+    var showRequestsDialog by remember { mutableStateOf(false) }
     var selectedRowForMenu by remember { mutableStateOf<HomeChatRow?>(null) }
     var showStoryComposer by remember { mutableStateOf(false) }
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
@@ -203,6 +257,19 @@ fun DirectMessagesScreen(
     }
     val calls = (callsState as? UiState.Success)?.data.orEmpty()
     val liveCall = calls.firstOrNull { it.status == "ringing" || it.status == "answered" }
+    val missedCallsCount = remember(calls, currentUserId) {
+        calls.count { it.calleeId == currentUserId && (it.status == "missed" || it.status == "ringing") }
+    }
+    val latestCallByPeer = remember(calls, currentUserId) {
+        val map = mutableMapOf<String, CallSignal>()
+        calls.forEach { c ->
+            val peerId = if (c.callerId == currentUserId) c.calleeId else c.callerId
+            if (peerId.isNotBlank() && peerId !in map) {
+                map[peerId] = c
+            }
+        }
+        map
+    }
 
     var activeElapsedSec by remember(liveCall?.id, liveCall?.status) { mutableLongStateOf(0L) }
     LaunchedEffect(liveCall?.id, liveCall?.status) {
@@ -221,17 +288,15 @@ fun DirectMessagesScreen(
         allProfiles
             .filter { it.userId != currentUserId && it.userId !in blockedUids }
             .sortedWith(
-                compareByDescending<PublicProfile> { it.userId in favoriteUids }
+                compareByDescending<PublicProfile> { it.status == "in_voice" }
                     .thenByDescending { StatusLabels.isActivelyOnline(it) }
+                    .thenByDescending { it.userId in favoriteUids }
                     .thenByDescending { it.bio.isNotBlank() }
                     .thenBy { it.displayName.lowercase() }
             )
     }
-    val onlineCount = remember(otherProfiles) {
-        otherProfiles.count { StatusLabels.isActivelyOnline(it) }
-    }
 
-    val allRows = remember(otherProfiles, threads, currentUserId, favoriteUids, workUids, drafts, nicknames) {
+    val allRows = remember(otherProfiles, threads, latestCallByPeer, currentUserId, favoriteUids, pinnedChatUids, archivedUids, acceptedRequestUids, workUids, drafts, nicknames) {
         val threadByPeer = mutableMapOf<String, DirectThread>()
         threads.forEach { thread ->
             val peerId = thread.participantUids.firstOrNull { it != currentUserId } ?: return@forEach
@@ -240,47 +305,87 @@ fun DirectMessagesScreen(
 
         val combined = mutableListOf<HomeChatRow>()
 
-        // Threads first (latest message order)
-        threads.forEach { thread ->
-            val peerId = thread.participantUids.firstOrNull { it != currentUserId } ?: return@forEach
-            val profile = otherProfiles.firstOrNull { it.userId == peerId }
-            val rawName = profile?.displayName ?: "عضو مجلس"
-            val name = nicknames[peerId]?.takeIf { it.isNotBlank() } ?: rawName
-            val snippetPrefix = if (thread.lastSenderId == currentUserId) "أنت: " else ""
-            val snippet = (snippetPrefix + thread.lastMessage).ifBlank { "ابدأ المحادثة الآن" }
-            val peerStatus = when {
-                StatusLabels.isActivelyOnline(profile) -> if (profile?.status == "in_voice") "in_voice" else "online"
-                profile?.status == "dnd" -> "dnd"
-                else -> "offline"
-            }
-            val isFromMe = thread.lastSenderId == currentUserId
-            val isRead = thread.lastMessageStatus == "read"
-            combined.add(
-                HomeChatRow(
-                    uid = peerId,
-                    title = name,
-                    subtitle = snippet,
-                    timeLabel = ArabicTimeFormatter.formatShortTime(thread.updatedAt),
-                    photoUrl = profile?.photoUrl.orEmpty(),
-                    status = peerStatus,
-                    isUnreadHighlight = thread.lastSenderId.isNotBlank() && !isFromMe && !isRead,
-                    lastSenderIsMe = isFromMe,
-                    lastMessageRead = isRead,
-                    isFavorite = peerId in favoriteUids,
-                    isWork = peerId in workUids,
-                    draftText = drafts["dm_$peerId"].orEmpty().trim(),
-                    profile = profile,
-                    threadId = thread.id
-                )
+        // Pinned chats (max 3) first, then favorites, then latest threads
+        threads
+            .sortedWith(
+                compareByDescending<DirectThread> { t ->
+                    val peerId = t.participantUids.firstOrNull { it != currentUserId }.orEmpty()
+                    peerId in pinnedChatUids
+                }.thenByDescending { t ->
+                    val peerId = t.participantUids.firstOrNull { it != currentUserId }.orEmpty()
+                    peerId in favoriteUids
+                }.thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
             )
-        }
+            .forEach { thread ->
+                val peerId = thread.participantUids.firstOrNull { it != currentUserId } ?: return@forEach
+                val profile = otherProfiles.firstOrNull { it.userId == peerId }
+                val rawName = profile?.displayName ?: "عضو مجلس"
+                val name = nicknames[peerId]?.takeIf { it.isNotBlank() } ?: rawName
+                val isFromMe = thread.lastSenderId == currentUserId
+                val isRead = thread.lastMessageStatus == "read"
+                val rawMsg = thread.lastMessage.trim()
+                val isThumbsUp = rawMsg == "👍"
+                val latestCall = latestCallByPeer[peerId]
+                val callTime = latestCall?.updatedAt?.toDate()?.time ?: 0L
+                val threadTime = thread.updatedAt?.toDate()?.time ?: 0L
+                val showMissedCall = latestCall != null &&
+                    (latestCall.status == "missed" || latestCall.status == "declined") &&
+                    callTime >= threadTime
 
-        // Remaining people without threads yet
+                val snippet = when {
+                    showMissedCall && latestCall?.calleeId == currentUserId ->
+                        "وردتك مكالمة صوتية من $name لم يتم الرد..."
+                    showMissedCall ->
+                        "انتهت المكالمة."
+                    isThumbsUp ->
+                        if (isFromMe) "أنت: " else ""
+                    else -> {
+                        val prefix = if (isFromMe) "أنت: " else ""
+                        (prefix + rawMsg).ifBlank { "ابدأ المحادثة الآن" }
+                    }
+                }
+                val isOnlineNow = StatusLabels.isActivelyOnline(profile)
+                val peerStatus = when {
+                    isOnlineNow -> if (profile?.status == "in_voice") "in_voice" else "online"
+                    profile?.status == "dnd" -> "dnd"
+                    else -> "offline"
+                }
+                combined.add(
+                    HomeChatRow(
+                        uid = peerId,
+                        title = name,
+                        subtitle = snippet,
+                        timeLabel = ArabicTimeFormatter.formatShortTime(
+                            if (showMissedCall) latestCall?.updatedAt else thread.updatedAt
+                        ),
+                        photoUrl = profile?.photoUrl.orEmpty(),
+                        status = peerStatus,
+                        lastActivePill = if (!isOnlineNow) formatLastActiveShort(profile) else "",
+                        isUnreadHighlight = thread.lastSenderId.isNotBlank() && !isFromMe && !isRead,
+                        lastSenderIsMe = isFromMe && !showMissedCall,
+                        lastMessageRead = isRead,
+                        isFavorite = peerId in favoriteUids,
+                        isPinned = peerId in pinnedChatUids,
+                        isArchived = peerId in archivedUids,
+                        isRequest = !isFromMe && thread.lastSenderId.isNotBlank() &&
+                            peerId !in acceptedRequestUids && peerId !in favoriteUids &&
+                            peerId !in pinnedChatUids && thread.lastMessageStatus != "read",
+                        isWork = peerId in workUids,
+                        isMissedCallReplyPrompt = showMissedCall,
+                        isThumbsUpOnly = isThumbsUp && !showMissedCall,
+                        draftText = drafts["dm_$peerId"].orEmpty().trim(),
+                        profile = profile,
+                        threadId = thread.id
+                    )
+                )
+            }
+
+        // Remaining members without threads yet
         otherProfiles.forEach { person ->
             if (person.userId !in threadByPeer) {
                 val isOnlineNow = StatusLabels.isActivelyOnline(person)
                 val sub = if (isOnlineNow) {
-                    "متصل الآن • اضغط للمراسلة"
+                    "متصل الآن"
                 } else {
                     StatusLabels.presenceText(person).ifBlank { "اضغط لبدء المحادثة" }
                 }
@@ -298,10 +403,13 @@ fun DirectMessagesScreen(
                         timeLabel = "",
                         photoUrl = person.photoUrl,
                         status = peerStatus,
+                        lastActivePill = if (!isOnlineNow) formatLastActiveShort(person) else "",
                         isUnreadHighlight = false,
                         lastSenderIsMe = false,
                         lastMessageRead = false,
                         isFavorite = person.userId in favoriteUids,
+                        isPinned = person.userId in pinnedChatUids,
+                        isArchived = person.userId in archivedUids,
                         isWork = person.userId in workUids,
                         draftText = drafts["dm_${person.userId}"].orEmpty().trim(),
                         profile = person
@@ -312,27 +420,21 @@ fun DirectMessagesScreen(
         combined
     }
 
-    val unreadCount = remember(allRows) { allRows.count { it.isUnreadHighlight } }
-    val workCount = remember(allRows) { allRows.count { it.isWork } }
-    val filteredMajlises = remember(majlises, query) {
-        if (query.isBlank()) majlises
-        else majlises.filter {
-            it.name.contains(query, ignoreCase = true) ||
-                it.description.contains(query, ignoreCase = true)
-        }
-    }
-    val rows = remember(allRows, query, activeFilter) {
+    val requestRows = remember(allRows) { allRows.filter { it.isRequest && !it.isArchived } }
+    val archivedRows = remember(allRows) { allRows.filter { it.isArchived } }
+    val unreadCount = remember(allRows) { allRows.count { it.isUnreadHighlight && !it.isArchived && !it.isRequest } }
+    val topBadgeCount = unreadCount + missedCallsCount + requestRows.size
+
+    val rows = remember(allRows, query, lockedChatUids, showLockedOnly, isDecoyMode, unreadOnlyFilter) {
         allRows
+            .filter { !it.isArchived && !it.isRequest }
             .filter { row ->
-                when (activeFilter) {
-                    InboxFilter.ALL -> true
-                    InboxFilter.ONLINE -> row.status == "online" || row.status == "in_voice"
-                    InboxFilter.UNREAD -> row.isUnreadHighlight
-                    InboxFilter.WORK -> row.isWork
-                    InboxFilter.FAVORITES -> row.isFavorite
-                    InboxFilter.GROUPS -> false
-                }
+                val isLocked = row.uid in lockedChatUids
+                if (isDecoyMode) !isLocked
+                else if (showLockedOnly) isLocked
+                else !isLocked
             }
+            .filter { !unreadOnlyFilter || it.isUnreadHighlight }
             .filter {
                 query.isBlank() ||
                     it.title.contains(query, ignoreCase = true) ||
@@ -340,540 +442,614 @@ fun DirectMessagesScreen(
                     it.draftText.contains(query, ignoreCase = true) ||
                     (it.profile?.usernameTag?.contains(query, ignoreCase = true) == true)
             }
+            .sortedByDescending { it.isPinned }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(OledBlack)
     ) {
-        // Clean Messenger-style Top Bar: [Avatar + bold single-line "مجلس"] ... [Compose pencil only]
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable { showStatusMenu = true }
-                        .testTag("home_avatar_settings_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AvatarCircle(
-                        name = myProfile?.displayName ?: "م",
-                        photoUrl = myProfile?.photoUrl.orEmpty(),
-                        size = 38.dp,
-                        status = myProfile?.status
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showStatusMenu,
-                    onDismissRequest = { showStatusMenu = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("متصل الآن", color = MaterialTheme.colorScheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.Circle, null, tint = StatusOnline, modifier = Modifier.size(12.dp)) },
-                        onClick = { showStatusMenu = false; onQuickStatusChange("online") }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("مشغول", color = MaterialTheme.colorScheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.Circle, null, tint = StatusDnd, modifier = Modifier.size(12.dp)) },
-                        onClick = { showStatusMenu = false; onQuickStatusChange("dnd") }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("مخفي", color = MaterialTheme.colorScheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.Circle, null, tint = StatusOffline, modifier = Modifier.size(12.dp)) },
-                        onClick = { showStatusMenu = false; onQuickStatusChange("offline") }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    DropdownMenuItem(
-                        text = { Text("نشر قصة جديدة (24 ساعة)", color = MaterialTheme.colorScheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.Add, null, tint = primary, modifier = Modifier.size(18.dp)) },
-                        onClick = { showStatusMenu = false; showStoryComposer = true }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("مساعد مجلس الذكي", color = MaterialTheme.colorScheme.onSurface) },
-                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, tint = primary, modifier = Modifier.size(18.dp)) },
-                        onClick = { showStatusMenu = false; onOpenAiAssistant() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("إعدادات الحساب والأيقونة", color = primary, fontWeight = FontWeight.Bold) },
-                        leadingIcon = { Icon(Icons.Rounded.Settings, null, tint = primary, modifier = Modifier.size(18.dp)) },
-                        onClick = { showStatusMenu = false; onOpenSettingsTab() }
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            Text(
-                text = "مجلس",
-                fontSize = 27.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible,
-                modifier = Modifier.weight(1f).testTag("home_app_title")
-            )
-
-            IconButton(
-                onClick = { showComposeDialog = true },
-                modifier = Modifier.size(48.dp).testTag("home_compose_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.BorderColor,
-                    contentDescription = "محادثة جديدة",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        // Clean dark gray (#1E1E1E) pill search bar
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .height(48.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Exact Top Bar: bold white "مجلس" on Start (Right in RTL), Compose + Rooms/Badge on End (Left in RTL)
             Row(
-                modifier = Modifier.fillMaxSize().padding(start = 14.dp, end = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = "مجلس",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_app_title")
                 )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart
+
+                IconButton(
+                    onClick = { showComposeDialog = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("home_compose_button")
                 ) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "ابحث بالاسم أو اسأل المساعد",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge.copy(
+                    Icon(
+                        imageVector = Icons.Outlined.BorderColor,
+                        contentDescription = "محادثة جديدة",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = onOpenRoomsTab,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("home_rooms_shortcut_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = "الغرف والمجالس",
+                                tint = OledBlack,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (topBadgeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-4).dp, y = 4.dp)
+                                .size(width = 20.dp, height = 20.dp)
+                                .clip(CircleShape)
+                                .background(RedBadgeColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = topBadgeCount.coerceAtMost(9).toString(),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Exact Pill Search Bar (#262626): Search glass on right (start), right-aligned text
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = SearchPillBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .height(44.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = SearchHintColor,
+                        modifier = Modifier.size(23.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "اسأل المساعد أو ابحث",
+                                color = SearchHintColor,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Normal,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    textDirection = TextDirection.Rtl,
+                                    textAlign = TextAlign.Start
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = Color.White,
+                                fontSize = 16.sp,
                                 textDirection = TextDirection.Rtl,
                                 textAlign = TextAlign.Start
                             ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textDirection = TextDirection.Rtl,
-                            textAlign = TextAlign.Start
-                        ),
-                        cursorBrush = SolidColor(primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("dm_search_input")
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    IconButton(
-                        onClick = { query = "" },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "مسح البحث",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                } else {
-                    IconButton(
-                        onClick = onOpenAiAssistant,
-                        modifier = Modifier.size(48.dp).testTag("home_ai_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "مساعد مجلس الذكي",
-                            tint = primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        if (profilesState is UiState.Loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = primary)
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 92.dp)
-            ) {
-                // Active Call Banner if ringing / answered
-                if (liveCall != null) {
-                    val isIncoming = liveCall.calleeId == currentUserId
-                    val peerName = if (isIncoming) liveCall.callerName else liveCall.calleeName
-                    item(key = "live_call_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = primary,
+                            cursorBrush = SolidColor(MessengerBlue),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable(onClick = onOpenActiveCallScreen)
-                                .testTag("home_live_call_banner")
+                                .testTag("dm_search_input")
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { query = "" },
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "مسح البحث",
+                                tint = SearchHintColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Global Admin Announcement Banner from Firestore
+            if (globalAnnouncement != null && globalAnnouncement.active && globalAnnouncement.message.isNotBlank() && dismissedAnnText != globalAnnouncement.message) {
+                Surface(
+                    color = Color(0xFF1A2540),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("📢", fontSize = 15.sp)
+                        Text(
+                            text = globalAnnouncement.message,
+                            color = Color(0xFFE0F2FE),
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { dismissedAnnText = globalAnnouncement.message }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "إخفاء", tint = Color(0xFF93C5FD), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            if (profilesState is UiState.Loading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MessengerBlue)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 104.dp)
+                ) {
+                    // Active Call Banner only when ringing or in call
+                    if (liveCall != null) {
+                        val isIncoming = liveCall.calleeId == currentUserId
+                        val peerName = if (isIncoming) liveCall.callerName else liveCall.calleeName
+                        item(key = "live_call_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MessengerBlue,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable(onClick = onOpenActiveCallScreen)
+                                    .testTag("home_live_call_banner")
                             ) {
-                                AvatarCircle(peerName, "", size = 46.dp, speaking = true)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        peerName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = onPrimary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = when {
-                                            liveCall.status == "ringing" && isIncoming -> "يرن عليك الآن..."
-                                            liveCall.status == "ringing" -> "جاري الرنين..."
-                                            else -> "متصل • ${ArabicTimeFormatter.formatDuration(activeElapsedSec)}"
-                                        },
-                                        fontFamily = if (liveCall.status == "answered") JetBrainsMonoFontFamily else null,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = onPrimary.copy(alpha = 0.86f)
-                                    )
-                                }
-                                if (liveCall.status == "ringing" && isIncoming) {
-                                    FilledIconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onDeclineCall(liveCall)
-                                        },
-                                        modifier = Modifier.size(48.dp),
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = CoralDestructive,
-                                            contentColor = Color.White
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarCircle(peerName, "", size = 44.dp, speaking = true)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            peerName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
                                         )
-                                    ) {
-                                        Icon(Icons.Rounded.CallEnd, contentDescription = "رفض")
+                                        Text(
+                                            text = when {
+                                                liveCall.status == "ringing" && isIncoming -> "يرن عليك الآن..."
+                                                liveCall.status == "ringing" -> "جاري الرنين..."
+                                                else -> "متصل • ${ArabicTimeFormatter.formatDuration(activeElapsedSec)}"
+                                            },
+                                            fontFamily = if (liveCall.status == "answered") JetBrainsMonoFontFamily else null,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.88f)
+                                        )
                                     }
-                                    Spacer(Modifier.width(6.dp))
-                                    FilledIconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onAnswerCall(liveCall)
-                                        },
-                                        modifier = Modifier.size(48.dp),
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = StatusOnline,
-                                            contentColor = Color(0xFF04140A)
-                                        )
-                                    ) {
-                                        Icon(Icons.Rounded.Call, contentDescription = "رد")
-                                    }
-                                } else {
-                                    FilledIconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onEndCall(liveCall)
-                                        },
-                                        modifier = Modifier.size(48.dp),
-                                        colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = CoralDestructive,
-                                            contentColor = Color.White
-                                        )
-                                    ) {
-                                        Icon(Icons.Rounded.CallEnd, contentDescription = "إنهاء")
+                                    if (liveCall.status == "ringing" && isIncoming) {
+                                        FilledIconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onDeclineCall(liveCall)
+                                            },
+                                            modifier = Modifier.size(48.dp),
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = CoralDestructive,
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Icon(Icons.Rounded.CallEnd, contentDescription = "رفض")
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        FilledIconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onAnswerCall(liveCall)
+                                            },
+                                            modifier = Modifier.size(48.dp),
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = StatusOnline,
+                                                contentColor = Color(0xFF04140A)
+                                            )
+                                        ) {
+                                            Icon(Icons.Rounded.Call, contentDescription = "رد")
+                                        }
+                                    } else {
+                                        FilledIconButton(
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onEndCall(liveCall)
+                                            },
+                                            modifier = Modifier.size(48.dp),
+                                            colors = IconButtonDefaults.filledIconButtonColors(
+                                                containerColor = CoralDestructive,
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Icon(Icons.Rounded.CallEnd, contentDescription = "إنهاء")
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Merged Single Horizontal Row: Notes + 24h Stories + Active Friends
-                item(key = "stories_and_notes_strip") {
-                    val storyByUser = remember(visibleStories) {
-                        visibleStories.groupBy { it.userId }.mapValues { it.value.first() }
-                    }
-                    val myStory = storyByUser[currentUserId]
-                    val storyOnlyPeers = remember(visibleStories, otherProfiles, currentUserId) {
-                        val profileIds = otherProfiles.map { it.userId }.toSet()
-                        visibleStories
-                            .filter { it.userId != currentUserId && it.userId !in profileIds }
-                            .distinctBy { it.userId }
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        item(key = "my_note_and_story_tile") {
-                            val myNote = myProfile?.bio?.trim().orEmpty()
-                            NoteAvatarTile(
-                                name = "ملاحظتك",
-                                photoUrl = myProfile?.photoUrl.orEmpty(),
-                                bubbleText = myNote.ifBlank { "نشر ملاحظة" },
-                                isMutedBubble = myNote.isBlank(),
-                                showOnlineDot = false,
-                                hasStoryRing = myStory != null,
-                                showAddStoryBadge = true,
-                                onAvatarClick = {
-                                    if (myStory != null) viewingStory = myStory else showNoteDialog = true
-                                },
-                                onBubbleClick = { showNoteDialog = true },
-                                onBadgeClick = { showStoryComposer = true },
-                                modifier = Modifier.testTag("create_note_tile")
-                            )
+                    // 3. Single Horizontal Notes & Stories Row (NO extra filter chips below!)
+                    item(key = "stories_and_notes_strip") {
+                        val storyByUser = remember(visibleStories) {
+                            visibleStories.groupBy { it.userId }.mapValues { it.value.first() }
+                        }
+                        val myStory = storyByUser[currentUserId]
+                        val storyOnlyPeers = remember(visibleStories, otherProfiles, currentUserId) {
+                            val profileIds = otherProfiles.map { it.userId }.toSet()
+                            visibleStories
+                                .filter { it.userId != currentUserId && it.userId !in profileIds }
+                                .distinctBy { it.userId }
                         }
 
-                        items(otherProfiles, key = { "note_${it.userId}" }) { person ->
-                            val shortName = person.displayName.trim().substringBefore(" ").ifBlank { person.displayName }
-                            val friendStory = storyByUser[person.userId]
-                            NoteAvatarTile(
-                                name = shortName,
-                                photoUrl = person.photoUrl,
-                                bubbleText = person.bio.trim().takeIf { it.isNotEmpty() },
-                                isMutedBubble = false,
-                                showOnlineDot = StatusLabels.isActivelyOnline(person),
-                                hasStoryRing = friendStory != null,
-                                showAddStoryBadge = false,
-                                onAvatarClick = {
-                                    if (friendStory != null) viewingStory = friendStory
-                                    else onOpenChat(person.userId)
-                                },
-                                onBubbleClick = { onOpenChat(person.userId) },
-                                onBadgeClick = null,
-                                modifier = Modifier.testTag("active_note_${person.userId}")
-                            )
-                        }
-
-                        items(storyOnlyPeers, key = { "st_only_${it.id}" }) { st ->
-                            val shortName = st.authorName.trim().substringBefore(" ").ifBlank { st.authorName }
-                            NoteAvatarTile(
-                                name = shortName,
-                                photoUrl = st.authorPhoto,
-                                bubbleText = null,
-                                isMutedBubble = false,
-                                showOnlineDot = false,
-                                hasStoryRing = true,
-                                showAddStoryBadge = false,
-                                onAvatarClick = { viewingStory = st },
-                                onBubbleClick = { viewingStory = st },
-                                onBadgeClick = null,
-                                modifier = Modifier.testTag("story_only_${st.userId}")
-                            )
-                        }
-                    }
-                }
-
-                // Chat Folders Row (الكل / غير مقروءة / المجموعات / العمل / متصل الآن / المفضلون)
-                if (allRows.isNotEmpty() || majlises.isNotEmpty()) {
-                    item(key = "inbox_filter_row") {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(InboxFilter.entries) { filter ->
-                                val selected = activeFilter == filter
-                                val label = when (filter) {
-                                    InboxFilter.UNREAD -> if (unreadCount > 0) "${filter.label} ($unreadCount)" else filter.label
-                                    InboxFilter.GROUPS -> if (majlises.isNotEmpty()) "${filter.label} (${majlises.size})" else filter.label
-                                    InboxFilter.WORK -> if (workCount > 0) "${filter.label} ($workCount)" else filter.label
-                                    InboxFilter.ONLINE -> if (onlineCount > 0) "${filter.label} ($onlineCount)" else filter.label
-                                    else -> filter.label
-                                }
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeFilter = filter
+                            item(key = "my_note_and_story_tile") {
+                                val myNote = myProfile?.bio?.trim().orEmpty()
+                                ReferenceStoryTile(
+                                    name = "إضافة قصة",
+                                    photoUrl = myProfile?.photoUrl.orEmpty(),
+                                    bubbleText = myNote.ifBlank { "الأجواء اليوم..." },
+                                    isInCallBadge = false,
+                                    showOnlineDot = false,
+                                    hasStoryRing = myStory != null,
+                                    showAddStoryBadge = true,
+                                    onAvatarClick = {
+                                        if (myStory != null) viewingStory = myStory else showStoryComposer = true
                                     },
-                                    label = { Text(label, maxLines = 1, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        selectedContainerColor = primaryContainer,
-                                        selectedLabelColor = primary
-                                    ),
-                                    border = null,
-                                    modifier = Modifier.testTag("inbox_filter_${filter.name.lowercase()}")
+                                    onBubbleClick = { showNoteDialog = true },
+                                    onBadgeClick = { showStoryComposer = true },
+                                    modifier = Modifier.testTag("create_note_tile")
+                                )
+                            }
+
+                            items(otherProfiles, key = { "note_${it.userId}" }) { person ->
+                                val shortName = person.displayName.trim().substringBefore(" ").ifBlank { person.displayName }
+                                val friendStory = storyByUser[person.userId]
+                                val isInVoice = person.status == "in_voice"
+                                ReferenceStoryTile(
+                                    name = shortName,
+                                    photoUrl = person.photoUrl,
+                                    bubbleText = if (isInVoice) null else person.bio.trim().takeIf { it.isNotEmpty() },
+                                    isInCallBadge = isInVoice,
+                                    showOnlineDot = StatusLabels.isActivelyOnline(person),
+                                    hasStoryRing = friendStory != null,
+                                    showAddStoryBadge = false,
+                                    onAvatarClick = {
+                                        if (friendStory != null) viewingStory = friendStory
+                                        else onOpenChat(person.userId)
+                                    },
+                                    onBubbleClick = { onOpenChat(person.userId) },
+                                    onBadgeClick = null,
+                                    modifier = Modifier.testTag("active_note_${person.userId}")
+                                )
+                            }
+
+                            items(storyOnlyPeers, key = { "st_only_${it.id}" }) { st ->
+                                val shortName = st.authorName.trim().substringBefore(" ").ifBlank { st.authorName }
+                                ReferenceStoryTile(
+                                    name = shortName,
+                                    photoUrl = st.authorPhoto,
+                                    bubbleText = null,
+                                    isInCallBadge = false,
+                                    showOnlineDot = false,
+                                    hasStoryRing = true,
+                                    showAddStoryBadge = false,
+                                    onAvatarClick = { viewingStory = st },
+                                    onBubbleClick = { viewingStory = st },
+                                    onBadgeClick = null,
+                                    modifier = Modifier.testTag("story_only_${st.userId}")
                                 )
                             }
                         }
                     }
-                }
 
-                // Groups folder view vs Conversations List
-                if (activeFilter == InboxFilter.GROUPS) {
-                    if (filteredMajlises.isEmpty()) {
-                        item(key = "empty_groups_folder") {
+                    // Quick folders: Saved Messages, Message Requests, Archived Chats
+                    if (query.isBlank()) {
+                        item(key = "home_quick_folders") {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF141418))
+                                        .clickable(onClick = onOpenSavedMessages)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .testTag("home_saved_messages_row"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(MessengerBlue),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Bookmark, null, tint = Color.White, modifier = Modifier.size(19.dp))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("الرسائل المحفوظة", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    if (savedMessagesCount > 0) {
+                                        Text("$savedMessagesCount", color = RowSubtitleGray, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                // Quick Status Chips
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    items(listOf("يشرب قهوة ☕", "جاهز للعب 🎮", "بطارية ضعيفة 🪫")) { st ->
+                                        Surface(
+                                            onClick = { onQuickStatusText(st) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = Color(0xFF1A1A22)
+                                        ) {
+                                            Text(
+                                                text = st,
+                                                color = Color(0xFFD1D5DB),
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    if (!isDecoyMode && lockedChatUids.isNotEmpty()) {
+                                        item(key = "locked_toggle") {
+                                            Surface(
+                                                onClick = { showLockedOnly = !showLockedOnly },
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = if (showLockedOnly) MessengerBlue else Color(0xFF231C2B)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                    Text(if (showLockedOnly) "عرض الكل" else "مقفلة (${lockedChatUids.size})", color = Color.White, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (requestRows.isNotEmpty() || archivedRows.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        if (requestRows.isNotEmpty()) {
+                                            Surface(
+                                                onClick = { showRequestsDialog = true },
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = Color(0xFF1D1A2B),
+                                                modifier = Modifier.weight(1f).height(46.dp).testTag("home_requests_folder")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.MarkEmailUnread, null, tint = Color(0xFFA78BFA), modifier = Modifier.size(18.dp))
+                                                    Text("طلبات (${requestRows.size})", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                        if (archivedRows.isNotEmpty()) {
+                                            Surface(
+                                                onClick = { showArchivedDialog = true },
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = Color(0xFF16161A),
+                                                modifier = Modifier.weight(1f).height(46.dp).testTag("home_archived_folder")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Archive, null, tint = RowSubtitleGray, modifier = Modifier.size(18.dp))
+                                                    Text("المؤرشفة (${archivedRows.size})", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Clean Borderless Messenger Chat List with Swipe-to-Archive
+                    if (rows.isEmpty()) {
+                        item(key = "empty_chats") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp, vertical = 48.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(Icons.Rounded.Groups, null, tint = primary, modifier = Modifier.size(46.dp))
-                                Spacer(Modifier.height(10.dp))
-                                Text("لا توجد مجموعات مطابقة بعد", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = onOpenRoomsTab,
-                                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
-                                    shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier.height(48.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(SearchPillBg),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text("إدارة أو إنشاء مجموعة", fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Rounded.Groups, null, tint = MessengerBlue, modifier = Modifier.size(34.dp))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    text = if (query.isNotBlank()) "ما في نتائج مطابقة" else "أصدقاؤك سيظهرون هنا",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "ادعُ صاحبك أو افتح الغرف الصوتية، وأول ما يدخل يظهر هنا فوراً.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RowSubtitleGray,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (query.isBlank()) {
+                                    Spacer(Modifier.height(18.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val inviteText = if (!inviteCode.isNullOrBlank()) {
+                                                    "انضم إليّ في «${majlisName.orEmpty().ifBlank { "مجلس" }}» برمز الدعوة: $inviteCode"
+                                                } else {
+                                                    "جرّب تطبيق «مجلس» للمراسلة والمكالمات!"
+                                                }
+                                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, inviteText)
+                                                }
+                                                context.startActivity(Intent.createChooser(intent, "مشاركة دعوة المجلس"))
+                                            },
+                                            shape = RoundedCornerShape(24.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MessengerBlue,
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("دعوة صديق", fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onOpenRoomsTab,
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier.weight(1f).height(48.dp)
+                                        ) {
+                                            Text("الغرف", color = MessengerBlue, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
                     } else {
-                        items(filteredMajlises, key = { "grp_${it.id}" }) { m ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenMajlis(m) }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag("group_folder_item_${m.id}"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .background(primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = primary, modifier = Modifier.size(26.dp))
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(m.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        m.description.ifBlank { "${m.memberUids.size} أعضاء • رمز: ${m.inviteCode}" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text("فتح", style = MaterialTheme.typography.labelLarge, color = primary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                } else if (rows.isEmpty()) {
-                    item(key = "empty_chats") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 28.dp, vertical = 40.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(70.dp)
-                                    .clip(CircleShape)
-                                    .background(primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Groups, null, tint = primary, modifier = Modifier.size(34.dp))
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                text = when {
-                                    query.isNotBlank() -> "ما في نتائج مطابقة"
-                                    activeFilter == InboxFilter.WORK -> "مجلد العمل فارغ"
-                                    activeFilter == InboxFilter.UNREAD -> "لا توجد رسائل غير مقروءة"
-                                    else -> "أصدقاؤك سيظهرون هنا"
+                        items(rows, key = { it.threadId ?: "u_${it.uid}" }) { row ->
+                            SwipeArchiveChatRow(
+                                row = row,
+                                onClick = { onOpenChat(row.uid) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedRowForMenu = row
                                 },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = if (activeFilter == InboxFilter.WORK) {
-                                    "اضغط مطولاً على أي محادثة لإضافتها إلى مجلد العمل."
-                                } else {
-                                    "ادعُ صاحبك أو افتح الغرف الصوتية، وأول ما يدخل يطلع هنا مع حالته وملاحظته."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            if (query.isBlank() && activeFilter == InboxFilter.ALL) {
-                                Spacer(Modifier.height(20.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            val inviteText = if (!inviteCode.isNullOrBlank()) {
-                                                "انضم إليّ في «${majlisName.orEmpty().ifBlank { "مجلس" }}» برمز الدعوة: $inviteCode"
-                                            } else {
-                                                "جرّب تطبيق «مجلس» للمراسلة والرنين السريع!"
-                                            }
-                                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, inviteText)
-                                            }
-                                            context.startActivity(Intent.createChooser(intent, "مشاركة دعوة المجلس"))
-                                        },
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("دعوة صديق", fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        onClick = onOpenRoomsTab,
-                                        shape = RoundedCornerShape(24.dp),
-                                        modifier = Modifier.weight(1f).height(48.dp)
-                                    ) {
-                                        Text("الغرف الصوتية", color = primary, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
+                                onArchive = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetArchived(row.uid, true)
                                 }
-                            }
+                            )
                         }
-                    }
-                } else {
-                    items(rows, key = { it.threadId ?: "u_${it.uid}" }) { row ->
-                        FlatMessengerChatRow(
-                            row = row,
-                            accentColor = primary,
-                            onClick = { onOpenChat(row.uid) },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                selectedRowForMenu = row
-                            }
-                        )
                     }
                 }
+            }
+        }
+
+        // Floating unread filter chip
+        if (unreadCount > 0 || unreadOnlyFilter) {
+            Surface(
+                onClick = { unreadOnlyFilter = !unreadOnlyFilter },
+                shape = RoundedCornerShape(22.dp),
+                color = if (unreadOnlyFilter) MessengerBlue else Color(0xFF1F2937),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 18.dp)
+                    .testTag("home_unread_filter_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.MarkEmailUnread, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (unreadOnlyFilter) "عرض الكل" else "غير مقروءة ($unreadCount)",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 5. Floating Circular AI Swirl Button at Bottom-Left (End in RTL) matching reference screenshot
+        Surface(
+            onClick = onOpenAiAssistant,
+            shape = CircleShape,
+            color = AiFabBg,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 14.dp)
+                .size(54.dp)
+                .shadow(10.dp, CircleShape)
+                .border(0.75.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                .testTag("home_ai_fab_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AiSwirlRingIcon(size = 30.dp)
             }
         }
     }
@@ -907,58 +1083,102 @@ fun DirectMessagesScreen(
     if (showStoryComposer) {
         StoryComposerDialog(
             onDismiss = { showStoryComposer = false },
-            onPublish = { text, imageBase64, bgKey ->
+            onPublish = { text, imageBase64, bgKey, videoBase64, videoDur ->
                 showStoryComposer = false
-                onPublishStory(text, imageBase64, bgKey)
+                onPublishStory(text, imageBase64, bgKey, videoBase64, videoDur)
             }
         )
     }
 
     viewingStory?.let { story ->
+        val authorList = remember(stories, story.userId) {
+            stories.filter { it.userId == story.userId }.sortedBy { it.createdAt?.seconds ?: 0L }
+        }
         StoryViewerDialog(
             story = story,
+            authorStories = authorList.ifEmpty { listOf(story) },
             isMine = story.userId == currentUserId,
             onDismiss = { viewingStory = null },
-            onDelete = { storyId -> onDeleteStory(storyId) }
+            onDelete = { storyId -> onDeleteStory(storyId) },
+            observeViewers = observeStoryViewers,
+            onStoryViewed = onStoryViewed,
+            onReact = onStoryReact,
+            onReply = onStoryReply
         )
     }
 
     selectedRowForMenu?.let { row ->
         AlertDialog(
             onDismissRequest = { selectedRowForMenu = null },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = Color(0xFF1C1C1E),
             title = {
-                Text(row.title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                Text(row.title, color = Color.White, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.profile?.let { peer ->
-                        QuickMenuRow(Icons.Rounded.Call, "رنين فوري", primary) {
+                        QuickMenuRow(Icons.Rounded.Call, "رنين فوري", MessengerBlue) {
                             selectedRowForMenu = null
                             onCallMember(peer)
                         }
                     }
                     QuickMenuRow(
+                        imageVector = Icons.Rounded.PushPin,
+                        label = if (row.isPinned) "إلغاء التثبيت (بحد أقصى 3)" else "تثبيت بالأعلى (بحد أقصى 3)",
+                        tint = Color.White
+                    ) {
+                        selectedRowForMenu = null
+                        onTogglePinChat(row.uid)
+                    }
+                    QuickMenuRow(
+                        imageVector = if (row.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                        label = if (row.isArchived) "إخراج من الأرشيف" else "أرشفة المحادثة",
+                        tint = Color.White
+                    ) {
+                        selectedRowForMenu = null
+                        onSetArchived(row.uid, !row.isArchived)
+                    }
+                    QuickMenuRow(
                         imageVector = if (row.isFavorite) Icons.Rounded.StarOutline else Icons.Rounded.Star,
-                        label = if (row.isFavorite) "إزالة من المفضلة" else "تثبيت في المفضلة",
-                        tint = MaterialTheme.colorScheme.onSurface
+                        label = if (row.isFavorite) "إزالة من المفضلة" else "إضافة للمفضلة",
+                        tint = Color.White
                     ) {
                         selectedRowForMenu = null
                         onToggleFavorite(row.uid)
                     }
                     QuickMenuRow(
                         imageVector = if (row.isWork) Icons.Rounded.WorkOutline else Icons.Rounded.Work,
-                        label = if (row.isWork) "إزالة من مجلد العمل" else "إضافة لمجلد العمل",
-                        tint = MaterialTheme.colorScheme.onSurface
+                        label = if (row.isWork) "إزالة من العمل" else "تصنيف ضمن العمل",
+                        tint = Color.White
                     ) {
                         selectedRowForMenu = null
                         onToggleWorkFolder(row.uid)
                     }
-                    QuickMenuRow(Icons.Outlined.BorderColor, "فتح المحادثة", MaterialTheme.colorScheme.onSurface) {
+                    if (onFetchPeekMessages != null && row.threadId != null) {
+                        QuickMenuRow(Icons.Rounded.RemoveRedEye, "معاينة سريعة بدون قراءة", Color(0xFF60A5FA)) {
+                            val target = row
+                            selectedRowForMenu = null
+                            peekRow = target
+                            peekLoading = true
+                            peekMessages = emptyList()
+                            scope.launch {
+                                peekMessages = onFetchPeekMessages(target.threadId)
+                                peekLoading = false
+                            }
+                        }
+                    }
+                    if (!isDecoyMode) {
+                        val isLocked = row.uid in lockedChatUids
+                        QuickMenuRow(Icons.Rounded.Lock, if (isLocked) "إلغاء قفل المحادثة" else "قفل وإخفاء المحادثة", Color(0xFFA78BFA)) {
+                            selectedRowForMenu = null
+                            onToggleLockChat(row.uid)
+                        }
+                    }
+                    QuickMenuRow(Icons.Outlined.BorderColor, "فتح المحادثة", Color.White) {
                         selectedRowForMenu = null
                         onOpenChat(row.uid)
                     }
-                    QuickMenuRow(Icons.Rounded.Share, "نسخ الاسم", MaterialTheme.colorScheme.onSurfaceVariant) {
+                    QuickMenuRow(Icons.Rounded.Share, "نسخ الاسم", RowSubtitleGray) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("name", row.title))
                         Toast.makeText(context, "تم نسخ الاسم", Toast.LENGTH_SHORT).show()
@@ -973,14 +1193,248 @@ fun DirectMessagesScreen(
             }
         )
     }
+
+    // Peek & Pop preview dialog (read messages without marking as read)
+    peekRow?.let { target ->
+        AlertDialog(
+            onDismissRequest = { peekRow = null },
+            containerColor = Color(0xFF161822),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.RemoveRedEye, null, tint = Color(0xFF60A5FA))
+                    Text("معاينة: ${target.title}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                if (peekLoading) {
+                    Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MessengerBlue, modifier = Modifier.size(28.dp))
+                    }
+                } else if (peekMessages.isEmpty()) {
+                    Text("لا توجد رسائل حديثة.", color = RowSubtitleGray)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        peekMessages.forEach { m ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (m.senderId == currentUserId) Color(0xFF1D4ED8) else Color(0xFF26262E),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = m.body.ifBlank { if (m.kind == "voice") "رسالة صوتية" else "مرفق" },
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                        Text("لن تظهر علامة «تمت القراءة» للطرف الآخر.", color = RowSubtitleGray, fontSize = 11.sp)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { peekRow = null }) { Text("إغلاق", color = RowSubtitleGray) }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val uid = target.uid
+                        peekRow = null
+                        onOpenChat(uid)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MessengerBlue)
+                ) { Text("فتح المحادثة") }
+            }
+        )
+    }
+
+    if (showArchivedDialog) {
+        AlertDialog(
+            onDismissRequest = { showArchivedDialog = false },
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("المحادثات المؤرشفة (${archivedRows.size})", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                if (archivedRows.isEmpty()) {
+                    Text("لا توجد محادثات مؤرشفة حالياً.", color = RowSubtitleGray)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        archivedRows.forEach { arch ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SearchPillBg)
+                                    .clickable {
+                                        showArchivedDialog = false
+                                        onOpenChat(arch.uid)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AvatarCircle(arch.title, arch.photoUrl, size = 38.dp, status = arch.status)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(arch.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Text(arch.subtitle, color = RowSubtitleGray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { onSetArchived(arch.uid, false) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Rounded.Unarchive, contentDescription = "إلغاء الأرشفة", tint = MessengerBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showArchivedDialog = false }) { Text("إغلاق", color = MessengerBlue) }
+            }
+        )
+    }
+
+    if (showRequestsDialog) {
+        AlertDialog(
+            onDismissRequest = { showRequestsDialog = false },
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("طلبات المراسلة (${requestRows.size})", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                if (requestRows.isEmpty()) {
+                    Text("لا توجد طلبات مراسلة جديدة.", color = RowSubtitleGray)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "لن يظهر للمرسل أنك قرأت الرسالة حتى تضغط «قبول».",
+                            color = RowSubtitleGray,
+                            fontSize = 12.sp
+                        )
+                        requestRows.forEach { req ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SearchPillBg)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AvatarCircle(req.title, req.photoUrl, size = 38.dp, status = req.status)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(req.title, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(req.subtitle, color = RowSubtitleGray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            onAcceptRequest(req.uid)
+                                            showRequestsDialog = false
+                                            onOpenChat(req.uid)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MessengerBlue, contentColor = Color.White),
+                                        modifier = Modifier.weight(1f).height(44.dp)
+                                    ) { Text("قبول", fontWeight = FontWeight.Bold) }
+                                    OutlinedButton(
+                                        onClick = { onDeclineRequest(req.uid) },
+                                        modifier = Modifier.weight(1f).height(44.dp)
+                                    ) { Text("تجاهل", color = CoralDestructive, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRequestsDialog = false }) { Text("إغلاق", color = MessengerBlue) }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeArchiveChatRow(
+    row: HomeChatRow,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onArchive: () -> Unit
+) {
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart || value == SwipeToDismissBoxValue.StartToEnd) {
+                onArchive()
+                false
+            } else {
+                false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF1F2F4D))
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(Icons.Rounded.Archive, contentDescription = "أرشفة", tint = Color.White)
+            }
+        },
+        content = {
+            Box(modifier = Modifier.background(OledBlack)) {
+                ReferenceChatRow(row = row, onClick = onClick, onLongClick = onLongClick)
+            }
+        }
+    )
 }
 
 @Composable
-private fun NoteAvatarTile(
+fun AiSwirlRingIcon(size: Dp) {
+    val petalColors = remember {
+        listOf(
+            Color(0xFF9B6BFF),
+            Color(0xFF7B6CFF),
+            Color(0xFF5D7DFF),
+            Color(0xFF4CA5FF),
+            Color(0xFF7F5AF0),
+            Color(0xFFAB6CFF),
+            Color(0xFFC084FC),
+            Color(0xFF8B5CF6)
+        )
+    }
+    Canvas(modifier = Modifier.size(size)) {
+        val radius = this.size.minDimension / 2f
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        val count = petalColors.size
+        val arcSize = radius * 0.72f
+        val stroke = Stroke(width = radius * 0.28f, cap = StrokeCap.Round)
+        for (i in 0 until count) {
+            val angleDeg = i * (360f / count)
+            val rad = Math.toRadians(angleDeg.toDouble())
+            val startX = center.x + (radius * 0.42f * Math.cos(rad)).toFloat()
+            val startY = center.y + (radius * 0.42f * Math.sin(rad)).toFloat()
+            drawArc(
+                color = petalColors[i],
+                startAngle = angleDeg - 18f,
+                sweepAngle = 58f,
+                useCenter = false,
+                topLeft = Offset(startX - arcSize / 2f, startY - arcSize / 2f),
+                size = Size(arcSize, arcSize),
+                style = stroke
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReferenceStoryTile(
     name: String,
     photoUrl: String,
     bubbleText: String?,
-    isMutedBubble: Boolean,
+    isInCallBadge: Boolean,
     showOnlineDot: Boolean,
     hasStoryRing: Boolean,
     showAddStoryBadge: Boolean,
@@ -989,33 +1443,40 @@ private fun NoteAvatarTile(
     onBadgeClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val primary = MaterialTheme.colorScheme.primary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .width(80.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(82.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onAvatarClick)
             .padding(vertical = 2.dp)
     ) {
         Box(
             modifier = Modifier
-                .width(80.dp)
-                .height(112.dp),
+                .width(82.dp)
+                .height(94.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
-            // Circular Avatar with optional Messenger Blue 24h Story ring
-            Box(modifier = Modifier.size(66.dp), contentAlignment = Alignment.Center) {
+            // Circular 68.dp avatar
+            Box(
+                modifier = Modifier.size(68.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(68.dp)
                         .clip(CircleShape)
                         .then(
-                            if (hasStoryRing) Modifier.border(2.5.dp, primary, CircleShape).padding(3.5.dp)
-                            else Modifier
+                            if (hasStoryRing) {
+                                Modifier
+                                    .border(2.5.dp, MessengerBlue, CircleShape)
+                                    .padding(3.5.dp)
+                            } else {
+                                Modifier
+                            }
                         )
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        .background(Color(0xFF1F1F22)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (photoUrl.isNotBlank()) {
@@ -1023,27 +1484,32 @@ private fun NoteAvatarTile(
                             model = photoUrl,
                             contentDescription = name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
                         )
                     } else {
                         Text(
                             text = name.trim().take(1).ifBlank { "م" },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 24.sp,
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
+
+                // Bottom-end '+' badge on Your Story OR bottom-start green online dot on friends
                 if (showAddStoryBadge && onBadgeClick != null) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(22.dp)
+                            .offset(x = 2.dp, y = 2.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(2.dp)
+                            .background(OledBlack)
+                            .padding(2.5.dp)
                             .clip(CircleShape)
-                            .background(primary)
+                            .background(AddStoryBadgeBg)
                             .clickable(onClick = onBadgeClick)
                             .testTag("add_story_button"),
                         contentAlignment = Alignment.Center
@@ -1051,73 +1517,85 @@ private fun NoteAvatarTile(
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "إضافة قصة جديدة",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(14.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 } else if (showOnlineDot) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
+                            .align(Alignment.BottomStart)
+                            .offset(x = (-1).dp, y = 1.dp)
                             .size(18.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(2.5.dp)
+                            .background(OledBlack)
+                            .padding(3.dp)
                             .clip(CircleShape)
                             .background(StatusOnline)
                     )
                 }
             }
 
-            // Floating Thought Bubble anchored cleanly above top edge of 66.dp avatar
-            if (!bubbleText.isNullOrBlank()) {
-                Column(
+            // Green "اتصال" pill at top edge (matching reference screenshot) OR floating dark note bubble
+            if (isInCallBadge) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ActiveCallPillBg,
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 68.dp)
-                        .clickable(onClick = onBubbleClick),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .border(1.5.dp, OledBlack, RoundedCornerShape(12.dp))
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .widthIn(max = 78.dp)
-                            .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp)
+                        )
                         Text(
-                            text = bubbleText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                lineHeight = 13.sp
-                            ),
-                            color = if (isMutedBubble) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            text = "اتصال",
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                    // Tiny thought bubble dot floating right above the avatar edge
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 18.dp)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                }
+            } else if (!bubbleText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = NotePillBg,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 80.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onBubbleClick)
+                ) {
+                    Text(
+                        text = bubbleText,
+                        color = Color(0xFFE4E6EB),
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
-                    Spacer(Modifier.height(2.dp))
                 }
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = name,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Medium,
+            color = StoryLabelColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -1127,9 +1605,8 @@ private fun NoteAvatarTile(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FlatMessengerChatRow(
+private fun ReferenceChatRow(
     row: HomeChatRow,
-    accentColor: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1140,93 +1617,251 @@ private fun FlatMessengerChatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
             .testTag(if (row.threadId != null) "thread_row_${row.threadId}" else "member_row_${row.uid}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AvatarCircle(
-            name = row.title,
-            photoUrl = row.photoUrl,
-            size = 58.dp,
-            status = row.status
-        )
+        // 1. Start (Right in RTL): 60.dp Avatar with Open-to-Chat glowing ring + green online dot OR last-active pill
+        val openToChatActive = (row.profile?.openToChatUntilMillis ?: 0L) > System.currentTimeMillis()
+        Box(modifier = Modifier.size(60.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .then(
+                        if (openToChatActive) {
+                            Modifier.border(
+                                2.5.dp,
+                                Brush.sweepGradient(listOf(Color(0xFF0084FF), Color(0xFF22C55E), Color(0xFF0084FF))),
+                                CircleShape
+                            ).padding(2.5.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clip(CircleShape)
+                    .background(Color(0xFF1F1F22)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (row.photoUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = row.photoUrl,
+                        contentDescription = row.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                } else {
+                    Text(
+                        text = row.title.trim().take(1).ifBlank { "م" },
+                        fontSize = 22.sp,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (row.status == "online" || row.status == "in_voice") {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-1).dp, y = 1.dp)
+                        .size(17.dp)
+                        .clip(CircleShape)
+                        .background(OledBlack)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(StatusOnline)
+                )
+            } else if (row.lastActivePill.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LastActivePillBg,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-2).dp, y = 1.dp)
+                        .border(2.dp, OledBlack, RoundedCornerShape(10.dp))
+                ) {
+                    Text(
+                        text = row.lastActivePill,
+                        color = LastActivePillText,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.width(14.dp))
+
+        // 2. Center: Crisp white name + optional pin icon, preview line (with blue prompt on missed calls or thumbs up icon)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = row.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (row.isUnreadHighlight) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    color = Color.White,
+                    fontWeight = if (row.isUnreadHighlight) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (row.profile?.quietMode == true) {
+                    Spacer(Modifier.width(5.dp))
+                    Text("🌙", fontSize = 13.sp)
+                }
+                if (row.isPinned || row.isFavorite) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = if (row.isPinned) "مثبتة" else "مفضلة",
+                        tint = if (row.isPinned) MessengerBlue else Color(0xFFD0D2D6),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            if (row.profile?.activityStatus?.isNotBlank() == true) {
+                Text(
+                    text = row.profile.activityStatus,
+                    fontSize = 11.5.sp,
+                    color = MessengerBlue,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (row.isFavorite) {
-                    Spacer(Modifier.width(5.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = "مفضل",
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
+            }
+
+            Spacer(Modifier.height(3.dp))
+
+            when {
+                row.draftText.isNotBlank() -> {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = CoralDestructive, fontWeight = FontWeight.SemiBold)) {
+                                append("مسودة: ")
+                            }
+                            append(row.draftText)
+                        },
+                        fontSize = 14.5.sp,
+                        color = CoralDestructive.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (row.draftText.isNotBlank()) {
-                    Text(
-                        text = "مسودة: ",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CoralDestructive,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = row.draftText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = CoralDestructive.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                } else {
-                    Text(
-                        text = row.subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (row.isUnreadHighlight) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (row.isUnreadHighlight) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (row.timeLabel.isNotBlank()) {
-                        Text(
-                            text = " · ${row.timeLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (row.isUnreadHighlight) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+
+                row.isThumbsUpOnly -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (row.lastSenderIsMe) {
+                            Text(
+                                text = "أنت:",
+                                fontSize = 14.5.sp,
+                                color = RowSubtitleGray
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ThumbUp,
+                            contentDescription = "إعجاب",
+                            tint = MessengerBlue,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
+
+                row.isMissedCallReplyPrompt -> {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = RowSubtitleGray)) {
+                                append(row.subtitle)
+                            }
+                            withStyle(SpanStyle(color = MessengerBlue, fontWeight = FontWeight.Medium)) {
+                                append(" • هل تريد الرد؟")
+                            }
+                        },
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                else -> {
+                    Text(
+                        text = row.subtitle,
+                        fontSize = 14.5.sp,
+                        color = if (row.isUnreadHighlight) Color.White else RowSubtitleGray,
+                        fontWeight = if (row.isUnreadHighlight) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        when {
-            row.isUnreadHighlight -> {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
+
+        Spacer(Modifier.width(10.dp))
+
+        // 3. End (Left in RTL): Timestamp stacked above mini seen-receipt avatar or blue unread dot
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (row.timeLabel.isNotBlank()) {
+                Text(
+                    text = row.timeLabel,
+                    fontSize = 12.5.sp,
+                    color = if (row.isUnreadHighlight) MessengerBlue else RowSubtitleGray,
+                    fontWeight = if (row.isUnreadHighlight) FontWeight.SemiBold else FontWeight.Normal
                 )
             }
-            row.lastSenderIsMe -> {
-                Icon(
-                    imageVector = if (row.lastMessageRead) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                    contentDescription = if (row.lastMessageRead) "تمت القراءة" else "تم الإرسال",
-                    tint = if (row.lastMessageRead) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
+
+            when {
+                row.isUnreadHighlight -> {
+                    Box(
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clip(CircleShape)
+                            .background(MessengerBlue)
+                    )
+                }
+
+                row.lastSenderIsMe && row.lastMessageRead -> {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2B2B2E)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (row.photoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = row.photoUrl,
+                                contentDescription = "تمت القراءة",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Text(
+                                text = row.title.trim().take(1).ifBlank { "م" },
+                                fontSize = 8.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                row.lastSenderIsMe -> {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = "تم الإرسال",
+                        tint = RowSubtitleGray,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }
@@ -1234,7 +1869,7 @@ private fun FlatMessengerChatRow(
 
 @Composable
 private fun QuickMenuRow(
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
+    imageVector: ImageVector,
     label: String,
     tint: Color,
     onClick: () -> Unit
@@ -1261,33 +1896,31 @@ private fun NoteComposerDialog(
     onSave: (String) -> Unit
 ) {
     var note by remember { mutableStateOf(initialNote) }
-    val primary = MaterialTheme.colorScheme.primary
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = Color(0xFF1C1C1E),
         title = {
-            Text("نشر ملاحظة", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            Text("ملاحظتك", color = Color.White, fontWeight = FontWeight.Bold)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "تظهر ملاحظتك فوق صورتك ليراها أصدقاؤك.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = RowSubtitleGray
                 )
                 OutlinedTextField(
                     value = note,
                     onValueChange = { if (it.length <= 60) note = it },
-                    placeholder = { Text("مثلاً: فاضي نحكي شوي؟", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("الأجواء اليوم...", color = RowSubtitleGray) },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        focusedBorderColor = primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = MessengerBlue,
+                        unfocusedBorderColor = Color(0xFF3A3A3C)
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("note_input_field")
                 )
@@ -1304,7 +1937,7 @@ private fun NoteComposerDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(note.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                colors = ButtonDefaults.buttonColors(containerColor = MessengerBlue, contentColor = Color.White),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.testTag("save_note_button")
             ) {
@@ -1313,7 +1946,7 @@ private fun NoteComposerDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("إلغاء", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("إلغاء", color = RowSubtitleGray)
             }
         }
     )
@@ -1326,19 +1959,18 @@ private fun NewMessageDialog(
     onOpenChat: (String) -> Unit,
     onCallMember: (PublicProfile) -> Unit
 ) {
-    val primary = MaterialTheme.colorScheme.primary
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = Color(0xFF1C1C1E),
         title = {
-            Text("رسالة أو مكالمة جديدة", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            Text("رسالة أو مكالمة جديدة", color = Color.White, fontWeight = FontWeight.Bold)
         },
         text = {
             if (members.isEmpty()) {
                 Text(
                     "لا يوجد أعضاء آخرون بعد. شارك رمز دعوتك ليظهر أصدقاؤك هنا.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = RowSubtitleGray
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1347,7 +1979,7 @@ private fun NewMessageDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .background(SearchPillBg)
                                 .clickable { onOpenChat(person.userId) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1356,7 +1988,7 @@ private fun NewMessageDialog(
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 person.displayName,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = Color.White,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
@@ -1366,7 +1998,7 @@ private fun NewMessageDialog(
                                 onClick = { onCallMember(person) },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Call, contentDescription = "رنين", tint = primary, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Call, contentDescription = "رنين", tint = MessengerBlue, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -1375,7 +2007,7 @@ private fun NewMessageDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("إغلاق", color = primary)
+                Text("إغلاق", color = MessengerBlue)
             }
         }
     )

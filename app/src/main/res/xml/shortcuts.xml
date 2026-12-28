@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_message"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_send"
+        android:shortcutShortLabel="@string/shortcut_messages_short"
+        android:shortcutLongLabel="@string/shortcut_messages_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_MESSAGES"
+            android:targetPackage="com.aistudio.majlis.kqztxm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="saved_notes"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_save"
+        android:shortcutShortLabel="@string/shortcut_saved_short"
+        android:shortcutLongLabel="@string/shortcut_saved_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_SAVED"
+            android:targetPackage="com.aistudio.majlis.kqztxm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="qr_card"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_share"
+        android:shortcutShortLabel="@string/shortcut_qr_short"
+        android:shortcutLongLabel="@string/shortcut_qr_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_QR"
+            android:targetPackage="com.aistudio.majlis.kqztxm"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

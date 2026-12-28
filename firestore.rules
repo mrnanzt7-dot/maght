@@ -80,6 +80,10 @@ service cloud.firestore {
              isValidOptionalString(data, 'bio', 160) &&
              isValidOptionalString(data, 'activeMajlisId', 128) &&
              isValidOptionalString(data, 'activeChannelId', 128) &&
+             isValidOptionalString(data, 'activityStatus', 40) &&
+             isValidOptionalBool(data, 'quietMode') &&
+             isValidOptionalString(data, 'voiceBioBase64', 95000) &&
+             isValidOptionalEpoch(data, 'openToChatUntilMillis') &&
              isValidOptionalTimestamp(data, 'lastSeenAt') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -115,9 +119,21 @@ service cloud.firestore {
              isValidOptionalString(data, 'authorPhoto', 500) &&
              isValidOptionalString(data, 'text', 280) &&
              isValidOptionalString(data, 'imageBase64', 260000) &&
+             isValidOptionalString(data, 'videoBase64', 650000) &&
+             isValidOptionalDuration(data, 'videoDurationSec') &&
+             isValidOptionalString(data, 'mediaType', 16) &&
              isValidOptionalString(data, 'bgColorKey', 24) &&
              data.expiresAtMillis is int && data.expiresAtMillis > 0 &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStoryViewer(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.storyOwnerId is string && data.storyOwnerId.size() >= 1 && data.storyOwnerId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             isValidOptionalString(data, 'reaction', 16) &&
+             isValidTimestamp(data.viewedAt);
     }
 
     function isValidMajlis(data) {
@@ -129,6 +145,7 @@ service cloud.firestore {
              data.iconKey in ['dome', 'lantern', 'mic', 'coffee', 'game', 'star'] &&
              isBoundedUidList(data.memberUids, 50) &&
              isValidOptionalUidList(data, 'adminUids', 20) &&
+             isValidOptionalBool(data, 'isBroadcast') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -164,7 +181,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
              isValidOptionalString(data, 'senderPhoto', 500) &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
-             data.kind in ['text', 'call_log', 'system', 'voice', 'image', 'file', 'location'] &&
+             data.kind in ['text', 'call_log', 'system', 'voice', 'image', 'file', 'location', 'poll', 'event', 'sticker', 'game', 'countdown', 'timeslot'] &&
              isValidReactions(data) &&
              isValidOptionalString(data, 'replyToId', 128) &&
              isValidOptionalString(data, 'replyToSender', 50) &&
@@ -181,6 +198,7 @@ service cloud.firestore {
              isValidOptionalNumber(data, 'longitude') &&
              isValidOptionalString(data, 'locationLabel', 160) &&
              isValidOptionalString(data, 'effect', 24) &&
+             isValidOptionalBool(data, 'spoiler') &&
              isBoundedUidList(data.memberUids, 50) &&
              isValidTimestamp(data.createdAt);
     }
@@ -196,6 +214,17 @@ service cloud.firestore {
              data.audioLevel is int && data.audioLevel >= 0 && data.audioLevel <= 100 &&
              isBoundedUidList(data.memberUids, 50) &&
              isValidTimestamp(data.joinedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidScreenFrame(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             isBoundedUidList(data.memberUids, 50) &&
+             data.frameBase64 is string && data.frameBase64.size() >= 1 && data.frameBase64.size() <= 260000 &&
+             data.width is int && data.width >= 1 && data.width <= 1280 &&
+             data.height is int && data.height >= 1 && data.height <= 2560 &&
+             data.seq is int && data.seq >= 0 &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -226,7 +255,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
              isValidOptionalString(data, 'senderPhoto', 500) &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
-             data.kind in ['text', 'call_log', 'voice', 'image', 'file', 'location'] &&
+             data.kind in ['text', 'call_log', 'voice', 'image', 'file', 'location', 'poll', 'event', 'sticker', 'game', 'countdown', 'timeslot'] &&
              (!('status' in data) || data.status in ['sent', 'delivered', 'read']) &&
              isValidReactions(data) &&
              isValidOptionalString(data, 'replyToId', 128) &&
@@ -244,9 +273,17 @@ service cloud.firestore {
              isValidOptionalNumber(data, 'longitude') &&
              isValidOptionalString(data, 'locationLabel', 160) &&
              isValidOptionalString(data, 'effect', 24) &&
+             isValidOptionalBool(data, 'spoiler') &&
              data.participantUids is list && data.participantUids.size() == 2 &&
              data.participantUids[0] is string && data.participantUids[1] is string &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidWhiteboard(data) {
+      return data.strokesJson is string && data.strokesJson.size() <= 180000 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             isBoundedUidList(data.memberUids, 50) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     function isValidTypingStatus(data) {
@@ -289,7 +326,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'usernameTag', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'usernameTag', 'photoUrl', 'status', 'bio', 'activeMajlisId', 'activeChannelId', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'usernameTag', 'photoUrl', 'status', 'bio', 'activeMajlisId', 'activeChannelId', 'activityStatus', 'quietMode', 'voiceBioBase64', 'openToChatUntilMillis', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -298,7 +335,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameTag', 'photoUrl', 'status', 'bio', 'activeMajlisId', 'activeChannelId', 'lastSeenAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'usernameTag', 'photoUrl', 'status', 'bio', 'activeMajlisId', 'activeChannelId', 'activityStatus', 'quietMode', 'voiceBioBase64', 'openToChatUntilMillis', 'lastSeenAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -361,12 +398,47 @@ service cloud.firestore {
                        isValidId(storyId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'authorName', 'expiresAtMillis', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'text', 'imageBase64', 'bgColorKey', 'expiresAtMillis', 'createdAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'authorName', 'authorPhoto', 'text',
+                         'imageBase64', 'videoBase64', 'videoDurationSec', 'mediaType',
+                         'bgColorKey', 'expiresAtMillis', 'createdAt'
+                       ]) &&
                        isValidStory(incoming());
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(storyId) &&
                        (existing().userId == request.auth.uid || existing().expiresAtMillis <= request.time.toMillis());
+
+      // Real story viewers & emoji reactions (owner reads list, each viewer writes only their own doc)
+      match /viewers/{viewerUid} {
+        allow get: if isSignedIn() && isValidId(storyId) && isValidId(viewerUid) &&
+                      (resource == null || request.auth.uid == resource.data.userId || request.auth.uid == resource.data.storyOwnerId);
+        allow list: if isSignedIn() && (request.auth.uid == resource.data.storyOwnerId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(storyId) &&
+                         isValidId(viewerUid) &&
+                         request.auth.uid == viewerUid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().storyOwnerId == get(/databases/$(database)/documents/stories/$(storyId)).data.userId &&
+                         incoming().keys().hasAll(['userId', 'storyOwnerId', 'displayName', 'viewedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'storyOwnerId', 'displayName', 'photoUrl', 'reaction', 'viewedAt']) &&
+                         isValidStoryViewer(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(storyId) &&
+                         isValidId(viewerUid) &&
+                         request.auth.uid == viewerUid &&
+                         existing().userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().storyOwnerId == existing().storyOwnerId &&
+                         incoming().keys().hasAll(['userId', 'storyOwnerId', 'displayName', 'viewedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'storyOwnerId', 'displayName', 'photoUrl', 'reaction', 'viewedAt']) &&
+                         isValidStoryViewer(incoming());
+
+        allow delete: if isSignedIn() && isValidId(storyId) && isValidId(viewerUid) &&
+                         (request.auth.uid == existing().storyOwnerId || request.auth.uid == existing().userId);
+      }
     }
 
     // Majlis invite code lookup (get-only by exact invite code; no list scraping)
@@ -388,7 +460,8 @@ service cloud.firestore {
 
     // Majlis communities/servers (with admin permissions)
     match /majlises/{majlisId} {
-      allow get: if isSignedIn() && isValidId(majlisId) && (request.auth.uid in existing().memberUids);
+      allow get: if isSignedIn() && isValidId(majlisId) &&
+                    (resource == null || request.auth.uid in resource.data.memberUids);
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
 
       allow create: if isSignedIn() &&
@@ -396,7 +469,7 @@ service cloud.firestore {
                        incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['ownerId', 'name', 'inviteCode', 'iconKey', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'name', 'description', 'inviteCode', 'iconKey', 'memberUids', 'adminUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'description', 'inviteCode', 'iconKey', 'memberUids', 'adminUids', 'isBroadcast', 'createdAt', 'updatedAt']) &&
                        isValidMajlis(incoming());
 
       allow update: if isSignedIn() &&
@@ -407,7 +480,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          // Owner can edit metadata, members, and admins
                          (existing().ownerId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'memberUids', 'adminUids', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'memberUids', 'adminUids', 'isBroadcast', 'updatedAt'])) ||
                          // Admins can add/remove members (while keeping owner in memberUids)
                          (('adminUids' in existing()) &&
                           (request.auth.uid in existing().adminUids) &&
@@ -433,7 +506,7 @@ service cloud.firestore {
       // Channels inside a Majlis (with pinned message & disappearing timer)
       match /channels/{channelId} {
         allow get: if isSignedIn() && isValidId(majlisId) && isValidId(channelId) &&
-                      (request.auth.uid in existing().memberUids);
+                      (resource == null || request.auth.uid in resource.data.memberUids);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
 
         allow create: if isSignedIn() &&
@@ -493,7 +566,7 @@ service cloud.firestore {
                              'reactions', 'replyToId', 'replyToSender', 'replyToPreview',
                              'mediaBase64', 'mediaMime', 'mediaName', 'mediaDurationSec',
                              'edited', 'deleted', 'editedAt', 'expiresAtMillis',
-                             'latitude', 'longitude', 'locationLabel', 'effect'
+                             'latitude', 'longitude', 'locationLabel', 'effect', 'spoiler'
                            ]) &&
                            isValidMessage(incoming()) &&
                            request.auth.uid in get(/databases/$(database)/documents/majlises/$(majlisId)).data.memberUids;
@@ -505,6 +578,9 @@ service cloud.firestore {
                            request.auth.uid in existing().memberUids &&
                            isValidReactions(incoming()) && (
                              incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) ||
+                             (existing().kind == 'game' &&
+                              incoming().body is string && incoming().body.size() <= 1500 &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['body'])) ||
                              (request.auth.uid == existing().senderId &&
                               isValidMessage(incoming()) &&
                               incoming().diff(existing()).affectedKeys().hasOnly(['body', 'edited', 'deleted', 'editedAt']))
@@ -547,12 +623,61 @@ service cloud.firestore {
 
           allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
         }
+
+        // Live screen-share frames (one overwritten doc per broadcaster, strictly member-only)
+        match /screen_frames/{userId} {
+          allow get: if isSignedIn() && isValidId(majlisId) && isValidId(channelId) && isValidId(userId) &&
+                        (resource == null || request.auth.uid in resource.data.memberUids);
+          allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+          allow create: if isSignedIn() &&
+                           isValidId(majlisId) &&
+                           isValidId(channelId) &&
+                           isValidId(userId) &&
+                           request.auth.uid == userId &&
+                           incoming().userId == request.auth.uid &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().keys().hasAll(['userId', 'displayName', 'memberUids', 'frameBase64', 'width', 'height', 'seq', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'displayName', 'memberUids', 'frameBase64', 'width', 'height', 'seq', 'updatedAt']) &&
+                           isValidScreenFrame(incoming()) &&
+                           request.auth.uid in get(/databases/$(database)/documents/majlises/$(majlisId)).data.memberUids;
+
+          allow update: if isSignedIn() &&
+                           isValidId(majlisId) &&
+                           isValidId(channelId) &&
+                           isValidId(userId) &&
+                           request.auth.uid == userId &&
+                           existing().userId == request.auth.uid &&
+                           incoming().userId == existing().userId &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().keys().hasAll(['userId', 'displayName', 'memberUids', 'frameBase64', 'width', 'height', 'seq', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'displayName', 'memberUids', 'frameBase64', 'width', 'height', 'seq', 'updatedAt']) &&
+                           isValidScreenFrame(incoming());
+
+          allow delete: if isSignedIn() && isValidId(majlisId) && isValidId(channelId) && isValidId(userId) &&
+                           request.auth.uid == userId;
+        }
+
+        // Shared collaborative whiteboard inside a group channel
+        match /whiteboards/{boardId} {
+          allow get: if isSignedIn() && isValidId(majlisId) && isValidId(channelId) && isValidId(boardId) &&
+                        (resource == null || request.auth.uid in resource.data.memberUids);
+          allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+          allow create, update: if isSignedIn() && isValidId(majlisId) && isValidId(channelId) && isValidId(boardId) &&
+                                   incoming().updatedBy == request.auth.uid &&
+                                   request.auth.uid in incoming().memberUids &&
+                                   incoming().keys().hasAll(['strokesJson', 'updatedBy', 'memberUids', 'updatedAt']) &&
+                                   incoming().keys().hasOnly(['strokesJson', 'updatedBy', 'memberUids', 'updatedAt']) &&
+                                   isValidWhiteboard(incoming());
+          allow delete: if false;
+        }
       }
     }
 
     // 1-on-1 direct message threads (strictly participant-only; pinned message & disappearing timer)
     match /direct_threads/{threadId} {
-      allow get: if isSignedIn() && isValidId(threadId) && (request.auth.uid in existing().participantUids);
+      allow get: if isSignedIn() && isValidId(threadId) &&
+                    (resource == null || request.auth.uid in resource.data.participantUids);
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
 
       allow create: if isSignedIn() &&
@@ -609,7 +734,7 @@ service cloud.firestore {
       // Direct messages (status ticks, reactions, replies, media, location, edit/unsend, disappearing)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId) &&
-                      (request.auth.uid in existing().participantUids);
+                      (resource == null || request.auth.uid in resource.data.participantUids);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
 
         allow create: if isSignedIn() &&
@@ -625,7 +750,7 @@ service cloud.firestore {
                            'status', 'reactions', 'replyToId', 'replyToSender', 'replyToPreview',
                            'mediaBase64', 'mediaMime', 'mediaName', 'mediaDurationSec',
                            'edited', 'deleted', 'editedAt', 'expiresAtMillis',
-                           'latitude', 'longitude', 'locationLabel', 'effect'
+                           'latitude', 'longitude', 'locationLabel', 'effect', 'spoiler'
                          ]) &&
                          isValidDirectMessage(incoming());
 
@@ -636,6 +761,10 @@ service cloud.firestore {
                          isValidReactions(incoming()) && (
                            // Either participant may update emoji reactions
                            incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) ||
+                           // Either participant may submit a move on a synced mini-game message
+                           (existing().kind == 'game' &&
+                            incoming().body is string && incoming().body.size() <= 1500 &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['body'])) ||
                            // Only recipient may mark delivered / read
                            (request.auth.uid != existing().senderId &&
                             incoming().status in ['delivered', 'read'] &&
@@ -652,11 +781,26 @@ service cloud.firestore {
                            existing().expiresAtMillis <= request.time.toMillis() &&
                            request.auth.uid in existing().participantUids));
       }
+
+      // Shared collaborative whiteboard inside a direct chat
+      match /whiteboards/{boardId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(boardId) &&
+                      (resource == null || request.auth.uid in resource.data.memberUids);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create, update: if isSignedIn() && isValidId(threadId) && isValidId(boardId) &&
+                                 incoming().updatedBy == request.auth.uid &&
+                                 request.auth.uid in incoming().memberUids &&
+                                 incoming().keys().hasAll(['strokesJson', 'updatedBy', 'memberUids', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['strokesJson', 'updatedBy', 'memberUids', 'updatedAt']) &&
+                                 isValidWhiteboard(incoming());
+        allow delete: if false;
+      }
     }
 
     // Call signaling (for outside-app CallStyle incoming call notifications)
     match /calls/{callId} {
-      allow get: if isSignedIn() && isValidId(callId) && (request.auth.uid in existing().participantUids);
+      allow get: if isSignedIn() && isValidId(callId) &&
+                    (resource == null || request.auth.uid in resource.data.participantUids);
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
 
       allow create: if isSignedIn() &&
@@ -752,6 +896,18 @@ service cloud.firestore {
 
         allow delete: if false;
       }
+    }
+
+    // Remote app update & live config (read-only for signed-in clients; edited in Firebase Console)
+    match /app_settings/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    // Global developer announcements banner (read-only for signed-in clients; edited in Firebase Console)
+    match /announcements/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, create, update, delete: if false;
     }
   }
 }

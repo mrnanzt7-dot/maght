@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">مجلس</string>
+    <string name="shortcut_messages_short">الدردشات</string>
+    <string name="shortcut_messages_long">رسالة جديدة في مجلس</string>
+    <string name="shortcut_saved_short">المحفوظة</string>
+    <string name="shortcut_saved_long">الرسائل المحفوظة</string>
+    <string name="shortcut_qr_short">بطاقة QR</string>
+    <string name="shortcut_qr_long">مشاركة بطاقة QR</string>
 </resources>

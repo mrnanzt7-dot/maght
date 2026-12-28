@@ -354,7 +354,9 @@ object MajlisNotificationHelper {
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context) || otherUid.isBlank()) return
+        if (com.example.data.FavoritesStore.isQuietMode(context)) return
 
+        val hidePreview = com.example.data.FavoritesStore.isHideNotifPreview(context)
         val notifId = 5000 + (otherUid.hashCode() and 0x0FFF)
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -392,26 +394,69 @@ object MajlisNotificationHelper {
             .setAllowGeneratedReplies(true)
             .build()
 
-        val senderPerson = Person.Builder()
-            .setName(senderName.ifBlank { "عضو مجلس" })
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("مجلس")
+            .setContentText("لديك رسالة جديدة")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .build()
 
-        val style = NotificationCompat.MessagingStyle(senderPerson)
-            .setConversationTitle(senderName.ifBlank { "محادثة" })
-            .addMessage(messageText, System.currentTimeMillis(), senderPerson)
+        val displayTitle = if (hidePreview) "مجلس" else senderName.ifBlank { "رسالة جديدة" }
+        val displayBody = if (hidePreview) "لديك رسالة جديدة" else messageText
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(senderName.ifBlank { "رسالة جديدة" })
-            .setContentText(messageText)
-            .setStyle(style)
+            .setContentTitle(displayTitle)
+            .setContentText(displayBody)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(if (hidePreview) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
+            .setPublicVersion(publicVersion)
             .setAutoCancel(true)
             .setContentIntent(openPi)
-            .addAction(replyAction)
-            .build()
 
+        if (!hidePreview) {
+            val senderPerson = Person.Builder()
+                .setName(senderName.ifBlank { "عضو مجلس" })
+                .build()
+            val style = NotificationCompat.MessagingStyle(senderPerson)
+                .setConversationTitle(senderName.ifBlank { "محادثة" })
+                .addMessage(messageText, System.currentTimeMillis(), senderPerson)
+            builder.setStyle(style).addAction(replyAction)
+        }
+
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(notifId, builder.build())
+    }
+
+    fun showReminderNotification(
+        context: Context,
+        title: String,
+        body: String,
+        openChatUid: String = ""
+    ) {
+        ensureChannels(context)
+        if (!hasNotificationPermission(context)) return
+        val notifId = 6000 + ((title + body).hashCode() and 0x0FFF)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openChatUid.isNotBlank()) putExtra(EXTRA_OPEN_CHAT_UID, openChatUid)
+        }
+        val openPi = PendingIntent.getActivity(
+            context, notifId, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title.ifBlank { "تذكير من مجلس" })
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .build()
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.notify(notifId, notification)
     }

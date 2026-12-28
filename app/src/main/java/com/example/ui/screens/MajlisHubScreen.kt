@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,65 +24,72 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.HeadsetMic
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.ActiveVoiceSession
 import com.example.data.Channel
 import com.example.data.Majlis
+import com.example.data.MajlisMediaHelper
 import com.example.data.PublicProfile
+import com.example.data.StatusLabels
+import com.example.data.StoryItem
 import com.example.data.UiState
 import com.example.ui.components.AvatarCircle
-import com.example.ui.components.CreateChannelDialog
-import com.example.ui.components.CreateMajlisDialog
-import com.example.ui.components.JoinMajlisDialog
-import com.example.ui.components.majlisIconVector
 import com.example.ui.theme.CoralDestructive
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.MajlisOutlineSubtle
-import com.example.ui.theme.MajlisSurface
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.OnEmeraldPrimary
-import com.example.ui.theme.SandGoldContainer
-import com.example.ui.theme.SandGoldSecondary
 import com.example.ui.theme.StatusOnline
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
 
+private val GroupMessengerBlue = Color(0xFF0084FF)
+private val GroupCardDark = Color(0xFF1C1C1E)
+private val GroupPillDark = Color(0xFF262628)
+private val GroupMutedText = Color(0xFF8E8E93)
+private val PeopleAiFabBg = Color(0xFF1E1E22)
+
+/**
+ * People tab (الأشخاص) matching user's OLED Messenger screenshot:
+ * - Bold white "الأشخاص" title
+ * - Tall portrait story cards row ("إضافة إلى القصة" + friend stories)
+ * - Filter pills ("X شخص نشط", "الكل", "المجموعات")
+ * - Clean borderless active friends list OR full Groups list with audio/video call buttons
+ */
 @Composable
 fun MajlisHubScreen(
     currentUserId: String,
@@ -94,484 +99,849 @@ fun MajlisHubScreen(
     channelsState: UiState<List<Channel>>,
     activeVoice: ActiveVoiceSession?,
     isBusy: Boolean,
+    stories: List<StoryItem> = emptyList(),
     onSelectMajlis: (String) -> Unit,
     onOpenTextChannel: (Majlis, Channel) -> Unit,
     onJoinVoiceRoom: (Majlis, Channel) -> Unit,
     onCreateMajlis: (name: String, description: String, iconKey: String, onSuccess: () -> Unit) -> Unit,
-    onJoinMajlisByCode: (code: String, onSuccess: () -> Unit) -> Unit,
-    onCreateChannel: (name: String, kind: String, topic: String, onSuccess: () -> Unit) -> Unit,
+    onCreateGroupFromFriends: (name: String, members: List<PublicProfile>, startCallType: String?) -> Unit = { _, _, _ -> },
+    onJoinMajlisByCode: (code: String, onSuccess: () -> Unit) -> Unit = { _, _ -> },
+    onCreateChannel: (name: String, kind: String, topic: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _ -> },
     onAddMember: (Majlis, PublicProfile) -> Unit = { _, _ -> },
     onRemoveMember: (Majlis, String) -> Unit = { _, _ -> },
     onToggleAdmin: (Majlis, String, Boolean) -> Unit = { _, _, _ -> },
+    onStartGroupCall: (Majlis, Channel?, Channel?, Boolean) -> Unit = { _, _, _, _ -> },
+    onOpenChat: (String) -> Unit = {},
+    onPublishStory: (text: String, imageBase64: String, bgKey: String, videoBase64: String, videoDurationSec: Long) -> Unit = { _, _, _, _, _ -> },
+    onDeleteStory: (String) -> Unit = {},
+    observeStoryViewers: (String) -> kotlinx.coroutines.flow.Flow<List<com.example.data.StoryViewer>> = { kotlinx.coroutines.flow.flowOf(emptyList()) },
+    onStoryViewed: (StoryItem) -> Unit = {},
+    onStoryReact: (StoryItem, String) -> Unit = { _, _ -> },
+    onStoryReply: (StoryItem, String) -> Unit = { _, _ -> },
+    onOpenAiAssistant: () -> Unit = {},
     myProfile: PublicProfile? = null,
     onOpenSettings: () -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
-    var showCreateMajlis by remember { mutableStateOf(false) }
-    var showJoinMajlis by remember { mutableStateOf(false) }
-    var showCreateChannel by remember { mutableStateOf(false) }
-    var showMembersDialog by remember { mutableStateOf(false) }
+    // filter: "active" | "all" | "groups"
+    var activeFilter by remember { mutableStateOf("active") }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showCreateStoryDialog by remember { mutableStateOf(false) }
+    var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
 
+    val otherProfiles = remember(allProfiles, currentUserId) {
+        allProfiles.filter { it.userId != currentUserId }
+    }
+    val onlineProfiles = remember(otherProfiles) {
+        otherProfiles.filter { StatusLabels.isActivelyOnline(it) }
+    }
     val majlises = (majlisesState as? UiState.Success)?.data.orEmpty()
     val channels = (channelsState as? UiState.Success)?.data.orEmpty()
-    val textChannels = channels.filter { it.kind == "text" }
-    val voiceChannels = channels.filter { it.kind == "voice" }
 
-    Column(
+    val displayedPeople = remember(activeFilter, onlineProfiles, otherProfiles) {
+        when (activeFilter) {
+            "active" -> onlineProfiles.ifEmpty { otherProfiles }
+            else -> otherProfiles.sortedByDescending { StatusLabels.isActivelyOnline(it) }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Black)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 100.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenSettings)
-                    .testTag("rooms_avatar_settings_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                AvatarCircle(
-                    name = myProfile?.displayName ?: "م",
-                    photoUrl = myProfile?.photoUrl.orEmpty(),
-                    size = 38.dp,
-                    status = myProfile?.status
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "الغرف",
-                fontSize = 27.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("rooms_screen_title")
-            )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            ) {
-                IconButton(
-                    onClick = { showJoinMajlis = true },
-                    modifier = Modifier.size(48.dp).testTag("join_majlis_rail_button")
+            // Bold white "الأشخاص" top bar + subtle create-group icon
+            item(key = "people_top_bar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = "انضمام برمز دعوة", tint = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                shape = CircleShape,
-                color = primary
-            ) {
-                IconButton(
-                    onClick = { showCreateMajlis = true },
-                    modifier = Modifier.size(48.dp).testTag("create_majlis_rail_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "إنشاء مجلس جديد", tint = onPrimary)
-                }
-            }
-        }
-
-        when (majlisesState) {
-            UiState.Loading -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = primary)
-                }
-            }
-            is UiState.Error -> {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(majlisesState.message, color = CoralDestructive, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            is UiState.Success -> {
-                if (selectedMajlis == null) {
-                    EmptyMajlisState(
-                        onCreate = { showCreateMajlis = true },
-                        onJoin = { showJoinMajlis = true }
-                    )
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(majlises, key = { it.id }) { majlis ->
-                            val isSelected = selectedMajlis.id == majlis.id
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onSelectMajlis(majlis.id) },
-                                label = { Text(majlis.name, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
-                                leadingIcon = {
-                                    Icon(
-                                        majlisIconVector(majlis.iconKey),
-                                        null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(22.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    labelColor = MaterialTheme.colorScheme.onSurface,
-                                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedContainerColor = primary,
-                                    selectedLabelColor = onPrimary,
-                                    selectedLeadingIconColor = onPrimary
-                                ),
-                                border = if (isSelected) null else FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = false,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier.testTag("server_rail_${majlis.id}")
-                            )
-                        }
-                    }
-
-                    Row(
+                    Text(
+                        text = "الأشخاص",
+                        fontSize = 29.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        maxLines = 1,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(1f)
+                            .testTag("rooms_screen_title")
+                    )
+                    IconButton(
+                        onClick = { showCreateGroupDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("create_majlis_rail_button")
                     ) {
-                        Surface(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("invite", selectedMajlis.inviteCode))
-                                Toast.makeText(context, "تم نسخ رمز الدعوة: ${selectedMajlis.inviteCode}", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.testTag("copy_invite_code_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "الرمز: ${selectedMajlis.inviteCode}",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.Bold
+                        Icon(
+                            Icons.Rounded.Groups,
+                            contentDescription = "إنشاء مجموعة جديدة",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            }
+
+            // Tall Portrait Story Cards Row matching screenshot
+            item(key = "people_stories_row") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "add_story_card") {
+                        AddStoryPortraitCard(
+                            myProfile = myProfile,
+                            onClick = { showCreateStoryDialog = true }
+                        )
+                    }
+                    items(stories, key = { it.id }) { story ->
+                        FriendStoryPortraitCard(
+                            story = story,
+                            onClick = { viewingStory = story }
+                        )
+                    }
+                }
+            }
+
+            // Filter pills row ("X شخص نشط" | "الكل" | "المجموعات")
+            item(key = "people_filter_pills") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "pill_active") {
+                        PeopleFilterPill(
+                            label = if (onlineProfiles.isNotEmpty()) "${onlineProfiles.size} شخص نشط" else "النشطون",
+                            selected = activeFilter == "active",
+                            onClick = { activeFilter = "active" }
+                        )
+                    }
+                    item(key = "pill_all") {
+                        PeopleFilterPill(
+                            label = "الكل",
+                            selected = activeFilter == "all",
+                            onClick = { activeFilter = "all" }
+                        )
+                    }
+                    item(key = "pill_groups") {
+                        PeopleFilterPill(
+                            label = if (majlises.isNotEmpty()) "المجموعات (${majlises.size})" else "المجموعات",
+                            selected = activeFilter == "groups",
+                            onClick = { activeFilter = "groups" }
+                        )
+                    }
+                }
+            }
+
+            if (activeFilter == "groups") {
+                when (majlisesState) {
+                    UiState.Loading -> item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = GroupMessengerBlue)
+                        }
+                    }
+                    is UiState.Error -> item {
+                        Text(majlisesState.message, color = CoralDestructive, modifier = Modifier.padding(20.dp))
+                    }
+                    is UiState.Success -> {
+                        if (majlises.isEmpty()) {
+                            item { EmptyGroupsOledState(onCreate = { showCreateGroupDialog = true }) }
+                        } else {
+                            items(majlises, key = { it.id }) { majlis ->
+                                val peerProfiles = majlis.memberUids
+                                    .filter { it != currentUserId }
+                                    .mapNotNull { uid -> allProfiles.firstOrNull { it.userId == uid } }
+                                val isSelected = selectedMajlis?.id == majlis.id
+                                val textCh = if (isSelected) channels.firstOrNull { it.kind == "text" } else null
+                                val voiceCh = if (isSelected) channels.firstOrNull { it.kind == "voice" } else null
+                                val isActiveHere = activeVoice?.majlisId == majlis.id
+
+                                GroupThreadRow(
+                                    majlis = majlis,
+                                    peerProfiles = peerProfiles,
+                                    isActiveCall = isActiveHere,
+                                    onOpenChat = {
+                                        onSelectMajlis(majlis.id)
+                                        val fallbackText = textCh ?: Channel(id = "general", majlisId = majlis.id, name = "العام", kind = "text")
+                                        onOpenTextChannel(majlis, fallbackText)
+                                    },
+                                    onStartAudioCall = {
+                                        onSelectMajlis(majlis.id)
+                                        onStartGroupCall(majlis, textCh, voiceCh, false)
+                                    },
+                                    onStartVideoCall = {
+                                        onSelectMajlis(majlis.id)
+                                        onStartGroupCall(majlis, textCh, voiceCh, true)
+                                    }
                                 )
-                            }
-                        }
-
-                        Surface(
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "انضم إليّ في غرفة «${selectedMajlis.name}» على تطبيق مجلس باستخدام رمز الدعوة: ${selectedMajlis.inviteCode}"
-                                    )
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة رمز الدعوة"))
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-                                .testTag("share_invite_code_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Share, contentDescription = "مشاركة الدعوة", tint = primary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-
-                        Surface(
-                            onClick = { showMembersDialog = true },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-                                .testTag("manage_members_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Groups, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "${selectedMajlis.memberUids.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        Surface(
-                            onClick = { showCreateChannel = true },
-                            shape = RoundedCornerShape(18.dp),
-                            color = primaryContainer,
-                            modifier = Modifier.testTag("add_channel_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Add, null, tint = primary, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("غرفة", style = MaterialTheme.typography.labelMedium, color = primary, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item {
+                }
+            } else {
+                if (displayedPeople.isEmpty()) {
+                    item(key = "people_empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = "غرف الصوت",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
+                                "لا يوجد أشخاص حالياً",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
-                        items(voiceChannels, key = { it.id }) { channel ->
-                            val isHere = activeVoice?.majlisId == selectedMajlis.id &&
-                                activeVoice.channelId == channel.id
-                            CalmRoomCard(
-                                channel = channel,
-                                isActiveVoice = isHere,
-                                onClick = { onJoinVoiceRoom(selectedMajlis, channel) }
-                            )
-                        }
-
-                        item {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "محادثات المجموعة",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                "شارك رمز QR الخاص بك من القائمة لإضافة أصدقائك.",
+                                color = GroupMutedText,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
-                        items(textChannels, key = { it.id }) { channel ->
-                            CalmRoomCard(
-                                channel = channel,
-                                isActiveVoice = false,
-                                onClick = { onOpenTextChannel(selectedMajlis, channel) }
-                            )
-                        }
-
-                        if (channelsState is UiState.Loading) {
-                            item {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(26.dp), color = primary)
-                                }
-                            }
-                        }
-
-                        item { Spacer(Modifier.height(84.dp)) }
+                    }
+                } else {
+                    items(displayedPeople, key = { it.userId }) { person ->
+                        PersonActiveRow(
+                            profile = person,
+                            onClick = { onOpenChat(person.userId) }
+                        )
                     }
                 }
             }
         }
+
+        // Floating circular AI swirl button at bottom-end matching screenshot
+        Surface(
+            onClick = onOpenAiAssistant,
+            shape = CircleShape,
+            color = PeopleAiFabBg,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp)
+                .size(56.dp)
+                .testTag("people_ai_fab")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AiSwirlRingIcon(size = 30.dp)
+            }
+        }
     }
 
-    if (showCreateMajlis) {
-        CreateMajlisDialog(
-            isBusy = isBusy,
-            onDismiss = { showCreateMajlis = false },
-            onCreate = { name, desc, icon ->
-                onCreateMajlis(name, desc, icon) { showCreateMajlis = false }
-            }
-        )
-    }
-    if (showJoinMajlis) {
-        JoinMajlisDialog(
-            isBusy = isBusy,
-            onDismiss = { showJoinMajlis = false },
-            onJoin = { code ->
-                onJoinMajlisByCode(code) { showJoinMajlis = false }
-            }
-        )
-    }
-    if (showCreateChannel) {
-        CreateChannelDialog(
-            isBusy = isBusy,
-            onDismiss = { showCreateChannel = false },
-            onCreate = { name, kind, topic ->
-                onCreateChannel(name, kind, topic) { showCreateChannel = false }
-            }
-        )
-    }
-    if (showMembersDialog && selectedMajlis != null) {
-        GroupAdminMembersDialog(
-            majlis = selectedMajlis,
+    if (showCreateGroupDialog) {
+        CreateGroupByFriendsDialog(
             currentUserId = currentUserId,
             allProfiles = allProfiles,
-            onDismiss = { showMembersDialog = false },
-            onAddMember = { profile -> onAddMember(selectedMajlis, profile) },
-            onRemoveMember = { uid -> onRemoveMember(selectedMajlis, uid) },
-            onToggleAdmin = { uid, makeAdmin -> onToggleAdmin(selectedMajlis, uid, makeAdmin) }
+            isBusy = isBusy,
+            onDismiss = { showCreateGroupDialog = false },
+            onCreate = { name, members, callType ->
+                showCreateGroupDialog = false
+                onCreateGroupFromFriends(name, members, callType)
+            }
+        )
+    }
+
+    if (showCreateStoryDialog) {
+        StoryComposerDialog(
+            onDismiss = { showCreateStoryDialog = false },
+            onPublish = { text: String, img: String, bg: String, video: String, dur: Long ->
+                showCreateStoryDialog = false
+                onPublishStory(text, img, bg, video, dur)
+            }
+        )
+    }
+
+    viewingStory?.let { story ->
+        val authorList = remember(stories, story.userId) {
+            stories.filter { it.userId == story.userId }.sortedBy { it.createdAt?.seconds ?: 0L }
+        }
+        StoryViewerDialog(
+            story = story,
+            authorStories = authorList.ifEmpty { listOf(story) },
+            isMine = story.userId == currentUserId,
+            onDismiss = { viewingStory = null },
+            onDelete = { storyId ->
+                onDeleteStory(storyId)
+                viewingStory = null
+            },
+            observeViewers = observeStoryViewers,
+            onStoryViewed = onStoryViewed,
+            onReact = onStoryReact,
+            onReply = onStoryReply
         )
     }
 }
 
 @Composable
-private fun CalmRoomCard(
-    channel: Channel,
-    isActiveVoice: Boolean,
+private fun PeopleFilterPill(
+    label: String,
+    selected: Boolean,
     onClick: () -> Unit
 ) {
-    val isVoice = channel.kind == "voice"
-    val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
-
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        color = if (isActiveVoice) primaryContainer else MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = if (isActiveVoice) primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(22.dp)
-            )
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-            .testTag("channel_row_${channel.id}")
+        color = if (selected) GroupPillDark else Color.Transparent,
+        modifier = Modifier.height(48.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 16.dp)
         ) {
+            Text(
+                text = label,
+                color = if (selected) Color.White else GroupMutedText,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddStoryPortraitCard(
+    myProfile: PublicProfile?,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(width = 108.dp, height = 160.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF1A1A1D))
+            .clickable(onClick = onClick)
+            .testTag("people_add_story_card")
+    ) {
+        val photoUrl = myProfile?.photoUrl.orEmpty()
+        if (photoUrl.isNotBlank()) {
+            AsyncImage(
+                model = photoUrl,
+                contentDescription = "إضافة إلى القصة",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .fillMaxSize()
                     .background(
-                        when {
-                            isActiveVoice -> StatusOnline
-                            isVoice -> primary
-                            else -> MaterialTheme.colorScheme.secondaryContainer
-                        }
-                    ),
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.65f))
+                        )
+                    )
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(22.dp))
+        }
+        Text(
+            text = "إضافة إلى\nالقصة",
+            color = Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 17.sp,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+        )
+    }
+}
+
+@Composable
+private fun FriendStoryPortraitCard(
+    story: StoryItem,
+    onClick: () -> Unit
+) {
+    val bmp = remember(story.imageBase64) {
+        if (story.imageBase64.isNotBlank()) MajlisMediaHelper.decodeImageBitmap(story.imageBase64) else null
+    }
+    val gradientColors = storyGradientColors(story.bgColorKey)
+    Box(
+        modifier = Modifier
+            .size(width = 108.dp, height = 160.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(gradientColors))
+            .clickable(onClick = onClick)
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = story.authorName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (story.text.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 42.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = story.text,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                    )
+                )
+        )
+        if (story.mediaType == "video" || story.videoBase64.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.58f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = when {
-                        isActiveVoice -> Icons.Rounded.GraphicEq
-                        isVoice -> Icons.Rounded.HeadsetMic
-                        else -> Icons.Rounded.Tag
-                    },
-                    contentDescription = channel.name,
-                    tint = when {
-                        isActiveVoice -> Color(0xFF04140A)
-                        isVoice -> onPrimary
-                        else -> MaterialTheme.colorScheme.secondary
-                    },
-                    modifier = Modifier.size(22.dp)
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "قصة فيديو",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+                .size(38.dp)
+                .clip(CircleShape)
+                .border(2.5.dp, GroupMessengerBlue, CircleShape)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF1F1F22)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (story.authorPhoto.isNotBlank()) {
+                AsyncImage(
+                    model = story.authorPhoto,
+                    contentDescription = story.authorName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
                 Text(
-                    text = channel.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = story.authorName.take(1).ifBlank { "م" },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
-                if (channel.topic.isNotBlank()) {
-                    Text(
-                        text = channel.topic,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isActiveVoice) StatusOnline else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
-            if (isVoice) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (isActiveVoice) StatusOnline else primaryContainer
-                ) {
-                    Text(
-                        text = if (isActiveVoice) "بالداخل" else "دخول",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isActiveVoice) Color(0xFF04140A) else primary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
-            }
+        }
+        Text(
+            text = story.authorName.ifBlank { "عضو مجلس" },
+            color = Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+        )
+    }
+}
+
+@Composable
+private fun PersonActiveRow(
+    profile: PublicProfile,
+    onClick: () -> Unit
+) {
+    val isOnline = StatusLabels.isActivelyOnline(profile)
+    val subtitle = when {
+        profile.bio.isNotBlank() -> profile.bio
+        isOnline -> "نشط الآن"
+        else -> StatusLabels.presenceText(profile)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AvatarCircle(
+            name = profile.displayName,
+            photoUrl = profile.photoUrl,
+            size = 52.dp,
+            status = if (isOnline) "online" else profile.status
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = profile.displayName.ifBlank { "عضو مجلس" },
+                color = Color.White,
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = GroupMutedText,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
-private fun EmptyMajlisState(
-    onCreate: () -> Unit,
-    onJoin: () -> Unit
+private fun GroupThreadRow(
+    majlis: Majlis,
+    peerProfiles: List<PublicProfile>,
+    isActiveCall: Boolean,
+    onOpenChat: () -> Unit,
+    onStartAudioCall: () -> Unit,
+    onStartVideoCall: () -> Unit
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val firstOnline = peerProfiles.any { StatusLabels.isActivelyOnline(it) }
+    val subtitle = when {
+        isActiveCall -> "مكالمة جماعية جارية • اضغط للانضمام"
+        peerProfiles.isNotEmpty() -> {
+            val names = peerProfiles.take(2).joinToString("، ") { it.displayName.substringBefore(" ") }
+            "${majlis.memberUids.size} أعضاء • $names"
+        }
+        else -> "${majlis.memberUids.size} أعضاء"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenChat)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("server_rail_${majlis.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OverlappingGroupAvatar(
+            groupName = majlis.name,
+            photoUrls = peerProfiles.map { it.photoUrl },
+            names = peerProfiles.map { it.displayName },
+            size = 56.dp,
+            isOnline = firstOnline || isActiveCall
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = majlis.name,
+                color = Color.White,
+                fontSize = 16.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = if (isActiveCall) StatusOnline else GroupMutedText,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onStartAudioCall, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.Call, contentDescription = "مكالمة صوتية جماعية", tint = Color(0xFF5B7BFF), modifier = Modifier.size(22.dp))
+        }
+        IconButton(onClick = onStartVideoCall, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.Videocam, contentDescription = "مكالمة فيديو جماعية", tint = Color(0xFF5B7BFF), modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+fun OverlappingGroupAvatar(
+    groupName: String,
+    photoUrls: List<String>,
+    names: List<String> = emptyList(),
+    size: Dp = 44.dp,
+    isOnline: Boolean = false
+) {
+    val backUrl = photoUrls.getOrNull(0).orEmpty()
+    val frontUrl = photoUrls.getOrNull(1).orEmpty()
+    val backName = names.getOrNull(0) ?: groupName
+    val frontName = names.getOrNull(1) ?: groupName
+
+    Box(modifier = Modifier.size(size)) {
+        if (photoUrls.size >= 2) {
+            val circleSize = size * 0.68f
+            MiniCircleAvatar(name = backName, photoUrl = backUrl, size = circleSize, modifier = Modifier.align(Alignment.TopStart))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(circleSize + 3.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                MiniCircleAvatar(name = frontName, photoUrl = frontUrl, size = circleSize)
+            }
+        } else {
+            AvatarCircle(name = backName, photoUrl = backUrl, size = size, status = if (isOnline) "online" else null)
+        }
+        if (isOnline && photoUrls.size >= 2) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(StatusOnline)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniCircleAvatar(
+    name: String,
+    photoUrl: String,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xFF2C2C2E)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (photoUrl.isNotBlank()) {
+            AsyncImage(model = photoUrl, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Text(text = name.take(1).ifBlank { "م" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.38f).sp)
+        }
+    }
+}
+
+@Composable
+private fun EmptyGroupsOledState(onCreate: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(primaryContainer),
+                .clip(CircleShape)
+                .background(GroupPillDark),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Groups, null, tint = primary, modifier = Modifier.size(38.dp))
+            Icon(Icons.Rounded.Groups, null, tint = GroupMessengerBlue, modifier = Modifier.size(36.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text("أنشئ أول غرفة", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+        Text("ابدأ مجموعة جديدة", fontSize = 20.sp, color = Color.White, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text(
-            "غرفة بسيطة تجمع أصحابك للصوت والدردشة، أو ادخل برمز دعوة.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(22.dp))
+        Text("اختر أصدقاءك للحديث أو لبدء مكالمة جماعية.", style = MaterialTheme.typography.bodyMedium, color = GroupMutedText)
+        Spacer(Modifier.height(20.dp))
         Button(
             onClick = onCreate,
-            colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+            colors = ButtonDefaults.buttonColors(containerColor = GroupMessengerBlue, contentColor = Color.White),
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
-            Text("إنشاء غرفة جديدة", fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onJoin,
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth().height(50.dp)
-        ) {
-            Text("الانضمام برمز دعوة", color = primary, fontWeight = FontWeight.Bold)
+            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("إنشاء مجموعة ودعوة أصدقاء", fontWeight = FontWeight.Bold)
         }
     }
+}
+
+/**
+ * Searchable friend picker used to start a group, add someone mid-chat, or add someone mid-call.
+ */
+@Composable
+fun SearchAndInviteFriendDialog(
+    title: String = "دعوة صديق إلى المجموعة",
+    confirmLabel: String = "إنشاء المجموعة",
+    currentUserId: String,
+    allProfiles: List<PublicProfile>,
+    excludedUids: Set<String> = emptySet(),
+    singleSelectMode: Boolean = false,
+    showGroupNameField: Boolean = false,
+    defaultGroupName: String = "",
+    onDismiss: () -> Unit,
+    onSinglePick: (PublicProfile) -> Unit = {},
+    onMultiConfirm: (groupName: String, picked: List<PublicProfile>, startCallType: String?) -> Unit = { _, _, _ -> }
+) {
+    var search by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf(defaultGroupName) }
+    val selected = remember { mutableStateListOf<PublicProfile>() }
+
+    val candidates = remember(allProfiles, currentUserId, excludedUids, search) {
+        allProfiles
+            .filter { it.userId != currentUserId && it.userId !in excludedUids }
+            .filter {
+                search.isBlank() ||
+                    it.displayName.contains(search.trim(), ignoreCase = true) ||
+                    it.usernameTag.contains(search.trim(), ignoreCase = true)
+            }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GroupCardDark,
+        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showGroupNameField) {
+                    OutlinedTextField(
+                        value = groupName,
+                        onValueChange = { if (it.length <= 60) groupName = it },
+                        placeholder = { Text("اسم المجموعة (اختياري)", color = GroupMutedText) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = GroupMessengerBlue,
+                            unfocusedBorderColor = Color(0xFF3A3A3C),
+                            cursorColor = GroupMessengerBlue
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("ابحث عن صديق بالاسم...", color = GroupMutedText) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = GroupMutedText) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = GroupMessengerBlue,
+                        unfocusedBorderColor = Color(0xFF3A3A3C),
+                        cursorColor = GroupMessengerBlue
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("invite_friend_search_input")
+                )
+
+                if (candidates.isEmpty()) {
+                    Text("لا يوجد أصدقاء مطابقون للبحث حالياً.", color = GroupMutedText, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 270.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(candidates, key = { it.userId }) { person ->
+                            val isSelected = selected.any { it.userId == person.userId }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) GroupMessengerBlue.copy(alpha = 0.22f) else GroupPillDark,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        if (singleSelectMode) onSinglePick(person)
+                                        else if (isSelected) selected.removeAll { it.userId == person.userId }
+                                        else selected.add(person)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AvatarCircle(
+                                        name = person.displayName,
+                                        photoUrl = person.photoUrl,
+                                        size = 42.dp,
+                                        status = if (StatusLabels.isActivelyOnline(person)) "online" else person.status
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(person.displayName, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(StatusLabels.presenceText(person), color = GroupMutedText, fontSize = 12.sp, maxLines = 1)
+                                    }
+                                    Icon(
+                                        imageVector = if (singleSelectMode) Icons.Rounded.PersonAdd else if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.Add,
+                                        contentDescription = if (isSelected) "محدد" else "اختيار",
+                                        tint = if (isSelected || singleSelectMode) GroupMessengerBlue else GroupMutedText,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء", color = GroupMutedText) }
+        },
+        confirmButton = {
+            if (!singleSelectMode) {
+                Button(
+                    onClick = { onMultiConfirm(groupName, selected.toList(), null) },
+                    enabled = selected.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = GroupMessengerBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Text(confirmLabel, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text("إغلاق", color = Color.White) }
+            }
+        }
+    )
+}
+
+@Composable
+private fun CreateGroupByFriendsDialog(
+    currentUserId: String,
+    allProfiles: List<PublicProfile>,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (name: String, members: List<PublicProfile>, callType: String?) -> Unit
+) {
+    SearchAndInviteFriendDialog(
+        title = "إنشاء مجموعة جديدة",
+        confirmLabel = if (isBusy) "جاري الإنشاء..." else "إنشاء",
+        currentUserId = currentUserId,
+        allProfiles = allProfiles,
+        singleSelectMode = false,
+        showGroupNameField = true,
+        onDismiss = onDismiss,
+        onMultiConfirm = { name, picked, callType -> onCreate(name, picked, callType) }
+    )
 }

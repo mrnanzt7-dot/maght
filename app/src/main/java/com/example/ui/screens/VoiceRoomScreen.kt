@@ -2,7 +2,10 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
+import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,6 +13,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +38,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.HeadsetOff
 import androidx.compose.material.icons.rounded.Mic
@@ -40,6 +48,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.StopScreenShare
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,29 +70,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.calls.ScreenShareService
 import com.example.calls.VoiceAudioEngine
 import com.example.data.ActiveVoiceSession
 import com.example.data.ArabicTimeFormatter
 import com.example.data.PublicProfile
+import com.example.data.ScreenShareFrame
 import com.example.data.UiState
 import com.example.data.VoiceMember
 import com.example.ui.components.AvatarCircle
 import com.example.ui.theme.CoralDestructive
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import kotlinx.coroutines.delay
 import com.example.ui.theme.MajlisSurface
 import com.example.ui.theme.MajlisSurfaceHigh
 import com.example.ui.theme.SandGoldSecondary
@@ -93,6 +103,9 @@ import com.example.ui.theme.StageTop
 import com.example.ui.theme.StatusOnline
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun VoiceRoomScreen(
@@ -108,7 +121,12 @@ fun VoiceRoomScreen(
     onToggleSpeaker: () -> Unit,
     onScreenSharingChange: (Boolean) -> Unit = {},
     onLeave: () -> Unit,
-    onRingInvite: (PublicProfile) -> Unit
+    onRingInvite: (PublicProfile) -> Unit,
+    majlisId: String = "",
+    channelId: String = "",
+    currentUserDisplayName: String = "",
+    memberUids: List<String> = emptyList(),
+    screenFramesState: UiState<List<ScreenShareFrame>> = UiState.Success(emptyList())
 ) {
     BackHandler(onBack = onBack)
 
@@ -116,20 +134,47 @@ fun VoiceRoomScreen(
     val haptics = LocalHapticFeedback.current
     var hasMic by remember { mutableStateOf(VoiceAudioEngine.hasMicPermission(context)) }
     var showInviteDialog by remember { mutableStateOf(false) }
+    var fullscreenRemoteBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var fullscreenBroadcasterName by remember { mutableStateOf("") }
+    var selectedBroadcasterId by remember { mutableStateOf<String?>(null) }
 
     val isScreenSharing by ScreenShareService.isSharing.collectAsStateWithLifecycle()
     val previewFrame by ScreenShareService.previewFrame.collectAsStateWithLifecycle()
+    val framesUploaded by ScreenShareService.framesUploaded.collectAsStateWithLifecycle()
+    val uploadError by ScreenShareService.uploadError.collectAsStateWithLifecycle()
 
     LaunchedEffect(isScreenSharing) {
         onScreenSharingChange(isScreenSharing)
     }
+
+    val members = (membersState as? UiState.Success)?.data.orEmpty()
+    val resolvedMajlisId = majlisId.ifBlank { session?.majlisId.orEmpty() }
+    val resolvedChannelId = channelId.ifBlank { session?.channelId.orEmpty() }
+    val resolvedMemberUids = remember(memberUids, session?.memberUids, members, currentUserId) {
+        (memberUids + session?.memberUids.orEmpty() + members.map { it.userId } + currentUserId)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(50)
+    }
+    val resolvedDisplayName = currentUserDisplayName
+        .ifBlank { members.firstOrNull { it.userId == currentUserId }?.displayName.orEmpty() }
+        .ifBlank { "عضو مجلس" }
 
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         val data = res.data
         if (res.resultCode == Activity.RESULT_OK && data != null) {
-            ScreenShareService.start(context, res.resultCode, data)
+            ScreenShareService.start(
+                context = context,
+                resultCode = res.resultCode,
+                data = data,
+                majlisId = resolvedMajlisId,
+                channelId = resolvedChannelId,
+                userId = currentUserId,
+                displayName = resolvedDisplayName,
+                memberUids = resolvedMemberUids
+            )
             onScreenSharingChange(true)
         }
     }
@@ -147,7 +192,51 @@ fun VoiceRoomScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted -> hasMic = granted }
 
-    val members = (membersState as? UiState.Success)?.data.orEmpty()
+    // Remote live screen-share frames (exclude our own local stream)
+    val allFrames = (screenFramesState as? UiState.Success)?.data.orEmpty()
+    val remoteFrames = remember(allFrames, currentUserId) {
+        allFrames
+            .filter { it.userId.isNotBlank() && it.userId != currentUserId && it.frameBase64.isNotBlank() }
+            .sortedByDescending { it.seq }
+    }
+    val remoteSharingMembers = remember(members, currentUserId) {
+        members.filter { it.userId != currentUserId && it.screenSharing }
+    }
+    val broadcasterList = remember(remoteFrames, remoteSharingMembers) {
+        val map = linkedMapOf<String, String>()
+        remoteFrames.forEach { map[it.userId] = it.displayName.ifBlank { "مشارك" } }
+        remoteSharingMembers.forEach { map.putIfAbsent(it.userId, it.displayName.ifBlank { "مشارك" }) }
+        map.entries.map { it.key to it.value }
+    }
+    val activeBroadcasterId = when {
+        selectedBroadcasterId != null && broadcasterList.any { it.first == selectedBroadcasterId } -> selectedBroadcasterId
+        else -> broadcasterList.firstOrNull()?.first
+    }
+    val activeRemoteFrame = remember(remoteFrames, activeBroadcasterId) {
+        remoteFrames.firstOrNull { it.userId == activeBroadcasterId }
+    }
+    val activeBroadcasterName = broadcasterList.firstOrNull { it.first == activeBroadcasterId }?.second.orEmpty()
+
+    var decodedRemoteBitmap by remember(activeBroadcasterId) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(activeRemoteFrame?.userId, activeRemoteFrame?.seq) {
+        val b64 = activeRemoteFrame?.frameBase64.orEmpty()
+        if (b64.isBlank()) {
+            decodedRemoteBitmap = null
+            return@LaunchedEffect
+        }
+        val bmp = withContext(Dispatchers.Default) {
+            runCatching {
+                val bytes = Base64.decode(b64, Base64.NO_WRAP)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+        if (bmp != null) {
+            decodedRemoteBitmap = bmp
+            if (fullscreenBroadcasterName.isNotBlank() && activeBroadcasterName == fullscreenBroadcasterName) {
+                fullscreenRemoteBitmap = bmp
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -224,6 +313,24 @@ fun VoiceRoomScreen(
                 }
             }
 
+            // Prominent live viewer card when another member is sharing their screen
+            if (activeBroadcasterId != null) {
+                RemoteScreenShareViewerCard(
+                    broadcasterName = activeBroadcasterName,
+                    bitmap = decodedRemoteBitmap,
+                    broadcasters = broadcasterList,
+                    selectedId = activeBroadcasterId,
+                    onSelectBroadcaster = { selectedBroadcasterId = it },
+                    onOpenFullscreen = {
+                        decodedRemoteBitmap?.let { bmp ->
+                            fullscreenRemoteBitmap = bmp
+                            fullscreenBroadcasterName = activeBroadcasterName
+                        }
+                    }
+                )
+            }
+
+            // Broadcaster's own compact local preview card
             if (isScreenSharing) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -236,13 +343,24 @@ fun VoiceRoomScreen(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(StatusOnline))
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (uploadError != null) CoralDestructive else StatusOnline)
+                            )
                             Text(
-                                "أنت تشارك شاشتك الآن",
+                                text = when {
+                                    uploadError != null -> uploadError ?: "تعذر البث"
+                                    framesUploaded > 0L -> "أنت تشارك شاشتك مباشرة للجميع"
+                                    else -> "جارٍ بدء بث شاشتك للآخرين..."
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             TextButton(onClick = {
                                 ScreenShareService.stop(context)
@@ -251,17 +369,19 @@ fun VoiceRoomScreen(
                                 Text("إيقاف", color = CoralDestructive, fontWeight = FontWeight.Bold)
                             }
                         }
-                        previewFrame?.let { frame ->
-                            Image(
-                                bitmap = frame.asImageBitmap(),
-                                contentDescription = "معاينة مشاركة الشاشة",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.Black)
-                            )
+                        if (activeBroadcasterId == null) {
+                            previewFrame?.let { frame ->
+                                Image(
+                                    bitmap = frame.asImageBitmap(),
+                                    contentDescription = "معاينة مشاركة الشاشة",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(140.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black)
+                                )
+                            }
                         }
                     }
                 }
@@ -280,7 +400,8 @@ fun VoiceRoomScreen(
                     val level = if (isMe && session != null) session.audioLevel else member.audioLevel.toInt()
                     val muted = if (isMe && session != null) session.muted else member.muted
                     val deafened = if (isMe && session != null) session.deafened else member.deafened
-                    val sharing = if (isMe) isScreenSharing || member.screenSharing else member.screenSharing
+                    val hasRemoteFrame = remoteFrames.any { it.userId == member.userId }
+                    val sharing = if (isMe) isScreenSharing || member.screenSharing else (member.screenSharing || hasRemoteFrame)
 
                     CalmVoiceTile(
                         name = member.displayName + if (isMe) " (أنت)" else "",
@@ -289,7 +410,10 @@ fun VoiceRoomScreen(
                         deafened = deafened,
                         speaking = speaking,
                         screenSharing = sharing,
-                        audioLevel = level
+                        audioLevel = level,
+                        onClick = if (!isMe && sharing) {
+                            { selectedBroadcasterId = member.userId }
+                        } else null
                     )
                 }
             }
@@ -389,6 +513,60 @@ fun VoiceRoomScreen(
         }
     }
 
+    // Full-screen live remote screen share viewer dialog
+    fullscreenRemoteBitmap?.let { bmp ->
+        Dialog(
+            onDismissRequest = {
+                fullscreenRemoteBitmap = null
+                fullscreenBroadcasterName = ""
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .testTag("remote_screen_share_fullscreen")
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "عرض شاشة $fullscreenBroadcasterName بملء الشاشة",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(CoralDestructive))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "مباشر • شاشة $fullscreenBroadcasterName",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(
+                        onClick = {
+                            fullscreenRemoteBitmap = null
+                            fullscreenBroadcasterName = ""
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق العرض الكامل", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+
     if (showInviteDialog) {
         val candidates = allProfiles.filter { it.userId != currentUserId }
         AlertDialog(
@@ -445,6 +623,112 @@ fun VoiceRoomScreen(
 }
 
 @Composable
+private fun RemoteScreenShareViewerCard(
+    broadcasterName: String,
+    bitmap: Bitmap?,
+    broadcasters: List<Pair<String, String>>,
+    selectedId: String?,
+    onSelectBroadcaster: (String) -> Unit,
+    onOpenFullscreen: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Black.copy(alpha = 0.88f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .border(1.5.dp, SandGoldSecondary.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
+            .testTag("remote_screen_share_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(CoralDestructive))
+                Text(
+                    text = "بث مباشر • شاشة $broadcasterName",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (bitmap != null) {
+                    IconButton(
+                        onClick = onOpenFullscreen,
+                        modifier = Modifier.size(48.dp).testTag("remote_screen_share_expand_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = "تكبير الشاشة المشاركة",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            if (broadcasters.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(broadcasters, key = { it.first }) { (uid, name) ->
+                        val active = uid == selectedId
+                        Surface(
+                            onClick = { onSelectBroadcaster(uid) },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (active) SandGoldSecondary else Color.White.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) Color(0xFF1A1107) else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(290.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0A0A0A))
+                    .clickable(enabled = bitmap != null, onClick = onOpenFullscreen),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "بث شاشة $broadcasterName",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = SandGoldSecondary,
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 2.5.dp
+                        )
+                        Text(
+                            text = "جارٍ استقبال شاشة $broadcasterName...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CalmVoiceTile(
     name: String,
     photoUrl: String,
@@ -452,7 +736,8 @@ private fun CalmVoiceTile(
     deafened: Boolean,
     speaking: Boolean,
     screenSharing: Boolean,
-    audioLevel: Int
+    audioLevel: Int,
+    onClick: (() -> Unit)? = null
 ) {
     val ringScale by animateFloatAsState(
         targetValue = if (speaking) 1f + (audioLevel.coerceIn(0, 100) / 360f) else 1f,
@@ -464,6 +749,7 @@ private fun CalmVoiceTile(
         modifier = Modifier
             .fillMaxWidth()
             .height(176.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .border(
                 width = if (speaking || screenSharing) 2.dp else 1.dp,
                 color = when {

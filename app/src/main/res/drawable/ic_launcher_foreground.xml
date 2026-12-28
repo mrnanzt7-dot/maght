@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/majlis_icon_fg_1798297302082"
+        android:drawable="@drawable/majlis_app_icon_1798447189305"
         android:gravity="center" />
 </layer-list>

@@ -24,6 +24,10 @@ data class PublicProfile(
     val bio: String = "",
     val activeMajlisId: String = "",
     val activeChannelId: String = "",
+    val activityStatus: String = "",
+    val quietMode: Boolean = false,
+    val voiceBioBase64: String = "",
+    val openToChatUntilMillis: Long = 0L,
     val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -60,9 +64,24 @@ data class StoryItem(
     val authorPhoto: String = "",
     val text: String = "",
     val imageBase64: String = "",
-    val bgColorKey: String = "pine",
+    val videoBase64: String = "",
+    val videoDurationSec: Long = 0L,
+    val mediaType: String = "image",
+    val bgColorKey: String = "ocean",
     val expiresAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryViewer(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val storyOwnerId: String = "",
+    val displayName: String = "",
+    val photoUrl: String = "",
+    val reaction: String = "",
+    @ServerTimestamp val viewedAt: Timestamp? = null
 )
 
 @Keep
@@ -76,6 +95,7 @@ data class Majlis(
     val iconKey: String = "dome",
     val memberUids: List<String> = emptyList(),
     val adminUids: List<String> = emptyList(),
+    val isBroadcast: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -137,6 +157,7 @@ data class ChatMessage(
     val longitude: Double = 0.0,
     val locationLabel: String = "",
     val effect: String = "", // "" | "confetti" | "hearts" | "balloons"
+    val spoiler: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -154,6 +175,20 @@ data class VoiceMember(
     val audioLevel: Long = 0L,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val joinedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ScreenShareFrame(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val memberUids: List<String> = emptyList(),
+    val frameBase64: String = "",
+    val width: Long = 0L,
+    val height: Long = 0L,
+    val seq: Long = 0L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -216,8 +251,19 @@ data class DirectMessage(
     val longitude: Double = 0.0,
     val locationLabel: String = "",
     val effect: String = "", // "" | "confetti" | "hearts" | "balloons"
+    val spoiler: Boolean = false,
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class WhiteboardState(
+    @DocumentId val id: String = "",
+    val strokesJson: String = "[]",
+    val updatedBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -375,3 +421,29 @@ object StatusLabels {
         else -> status
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AppVersionConfig(
+    val latest_version: String = "",
+    val download_url: String = "",
+    val update_notes: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveRemoteConfig(
+    val build_number: Long = 0L,
+    val welcome_message: String = "",
+    val voice_rooms_enabled: Boolean = true,
+    val default_theme: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GlobalAnnouncement(
+    val message: String = "",
+    val active: Boolean = false,
+    val level: String = "info" // "info" | "warning" | "promo"
+)
+

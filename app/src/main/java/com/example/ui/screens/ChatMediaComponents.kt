@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,6 +15,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,43 +30,69 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,8 +102,11 @@ import androidx.core.content.FileProvider
 import com.example.data.ArabicTimeFormatter
 import com.example.data.MajlisMediaHelper
 import com.example.data.MessageReplyDraft
+import com.example.data.QueuedVoiceNote
 import com.example.data.VoiceNotePlayer
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 val QuickReactionEmojis = listOf("👍", "❤️", "😂", "😮", "😢", "🔥", "🙏")
 val ReadTickBlue = Color(0xFF42B5FF)
@@ -83,8 +115,8 @@ val ReadTickBlue = Color(0xFF42B5FF)
 fun MessageStatusTicks(status: String, modifier: Modifier = Modifier) {
     val (icon, tint, desc) = when (status) {
         "read" -> Triple(Icons.Rounded.DoneAll, ReadTickBlue, "تمت القراءة")
-        "delivered" -> Triple(Icons.Rounded.DoneAll, MaterialTheme.colorScheme.onSurfaceVariant, "تم الاستلام")
-        else -> Triple(Icons.Rounded.Done, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f), "تم الإرسال")
+        "delivered" -> Triple(Icons.Rounded.DoneAll, Color(0xFF9BA0A6), "تم الاستلام")
+        else -> Triple(Icons.Rounded.Done, Color(0xFF9BA0A6).copy(alpha = 0.8f), "تم الإرسال")
     }
     Icon(
         imageVector = icon,
@@ -103,42 +135,40 @@ fun TypingIndicatorBubble(peerName: String) {
         animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
         label = "typingPhase"
     )
-    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.Absolute.Left,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-            color = cs.surface,
-            modifier = Modifier
-                .border(1.dp, cs.outlineVariant, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
-                .testTag("typing_indicator_bubble")
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
+            color = Color(0xFF262626),
+            modifier = Modifier.testTag("typing_indicator_bubble")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "$peerName يكتب",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
                 repeat(3) { idx ->
-                    val dist = kotlin.math.abs(phase - idx)
+                    val dist = abs(phase - idx)
                     val a = (1f - (dist * 0.65f)).coerceIn(0.28f, 1f)
                     Box(
                         modifier = Modifier
                             .size(6.dp)
                             .alpha(a)
                             .clip(CircleShape)
-                            .background(cs.primary)
+                            .background(Color(0xFF0084FF))
                     )
                 }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "$peerName يكتب...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB0B3B8)
+                )
             }
         }
     }
@@ -150,11 +180,10 @@ fun QuotedReplyBox(
     preview: String,
     isMineBubble: Boolean
 ) {
-    val cs = MaterialTheme.colorScheme
-    val barColor = if (isMineBubble) cs.onPrimary.copy(alpha = 0.75f) else cs.primary
-    val bgColor = if (isMineBubble) cs.onPrimary.copy(alpha = 0.14f) else cs.surfaceContainerHigh
-    val titleColor = if (isMineBubble) cs.onPrimary else cs.primary
-    val bodyColor = if (isMineBubble) cs.onPrimary.copy(alpha = 0.85f) else cs.onSurfaceVariant
+    val barColor = if (isMineBubble) Color.White.copy(alpha = 0.85f) else Color(0xFF0084FF)
+    val bgColor = if (isMineBubble) Color.Black.copy(alpha = 0.22f) else Color(0xFF3A3A3C)
+    val titleColor = if (isMineBubble) Color.White else Color(0xFF4CA5FF)
+    val bodyColor = if (isMineBubble) Color.White.copy(alpha = 0.88f) else Color(0xFFD0D2D6)
 
     Row(
         modifier = Modifier
@@ -197,35 +226,34 @@ fun ReplyComposerPreview(
     draft: MessageReplyDraft,
     onDismiss: () -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(cs.surfaceContainerHigh)
+            .background(Color(0xFF1C1C1E))
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
             .testTag("reply_composer_preview"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.Reply, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.Reply, contentDescription = null, tint = Color(0xFF0084FF), modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "الرد على ${draft.senderName}",
                 style = MaterialTheme.typography.labelSmall,
-                color = cs.primary,
+                color = Color(0xFF4CA5FF),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
             )
             Text(
                 text = draft.preview,
                 style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
+                color = Color(0xFFB0B3B8),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "إلغاء الرد", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Close, contentDescription = "إلغاء الرد", tint = Color(0xFFB0B3B8), modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -238,10 +266,11 @@ fun ReactionPillsRow(
 ) {
     if (reactions.isEmpty()) return
     val grouped = remember(reactions) {
-        reactions.values.groupingBy { it }.eachCount()
+        reactions.values.filter { !it.startsWith("opt_") && it != "going" && it != "maybe" }
+            .groupingBy { it }.eachCount()
     }
+    if (grouped.isEmpty()) return
     val myEmoji = reactions[currentUserId]
-    val cs = MaterialTheme.colorScheme
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp)
@@ -251,11 +280,11 @@ fun ReactionPillsRow(
             Surface(
                 onClick = { onToggleEmoji(emoji) },
                 shape = RoundedCornerShape(14.dp),
-                color = if (mine) cs.primaryContainer else cs.surfaceContainerHigh,
+                color = if (mine) Color(0xFF1F2F4D) else Color(0xFF262628),
                 modifier = Modifier
                     .border(
                         width = if (mine) 1.dp else 0.75.dp,
-                        color = if (mine) cs.primary.copy(alpha = 0.6f) else cs.outlineVariant,
+                        color = if (mine) Color(0xFF0084FF) else Color(0xFF3A3A3C),
                         shape = RoundedCornerShape(14.dp)
                     )
             ) {
@@ -269,7 +298,7 @@ fun ReactionPillsRow(
                         Text(
                             count.toString(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (mine) cs.primary else cs.onSurfaceVariant,
+                            color = if (mine) Color(0xFF4CA5FF) else Color(0xFFB0B3B8),
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -286,64 +315,190 @@ fun VoiceNoteBubbleContent(
     durationSec: Long,
     isMine: Boolean,
     playingId: String?,
-    progress: Float
+    progress: Float,
+    mime: String = "audio/mp4",
+    senderName: String = "رسالة صوتية",
+    upcomingQueue: List<QueuedVoiceNote> = emptyList(),
+    onSpeedChanged: (Float) -> Unit = {},
+    onTranscribe: (suspend (String, String) -> Result<String>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cs = MaterialTheme.colorScheme
-    val isPlaying = playingId == messageId
-    val fg = if (isMine) cs.onPrimary else cs.onSurface
-    val accent = if (isMine) cs.onPrimary else cs.primary
-    val track = if (isMine) cs.onPrimary.copy(alpha = 0.25f) else cs.surfaceContainerHighest
+    val isPlayingThis = playingId == messageId
+    val isPaused by VoiceNotePlayer.isPaused.collectAsState()
+    val playbackSpeed by VoiceNotePlayer.speed.collectAsState()
+    val isPlaying = isPlayingThis && !isPaused
+    val fg = Color.White
+    val activeBar = if (isMine) Color.White else Color(0xFF4CA5FF)
+    val inactiveBar = if (isMine) Color.White.copy(alpha = 0.34f) else Color(0xFF5A5E66)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    var transcript by remember(messageId) { mutableStateOf<String?>(null) }
+    var transcribing by remember(messageId) { mutableStateOf(false) }
+
+    val bars = remember(messageId) {
+        val seed = messageId.hashCode()
+        List(26) { i ->
+            val v = abs(((seed * (i + 3)) xor (i * 29)) % 100)
+            0.22f + (v / 100f) * 0.78f
+        }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "voiceWavePulse")
+    val pulse by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
+        label = "pulseVal"
+    )
+
+    Column(
         modifier = Modifier
-            .widthIn(min = 180.dp, max = 240.dp)
+            .widthIn(min = 215.dp, max = 278.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        IconButton(
-            onClick = {
-                if (base64.isNotBlank()) {
-                    VoiceNotePlayer.togglePlay(context, scope, messageId, base64)
-                }
-            },
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("voice_play_$messageId")
-        ) {
-            Box(
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    if (base64.isNotBlank()) {
+                        VoiceNotePlayer.togglePlay(
+                            context = context,
+                            scope = scope,
+                            messageId = messageId,
+                            base64 = base64,
+                            senderName = senderName,
+                            durationSec = durationSec,
+                            upcomingQueue = upcomingQueue
+                        )
+                    }
+                },
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = if (isMine) 0.22f else 0.16f)),
-                contentAlignment = Alignment.Center
+                    .size(46.dp)
+                    .testTag("voice_play_$messageId")
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "إيقاف الصوت" else "تشغيل الرسالة الصوتية",
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (isMine) Color.White.copy(alpha = 0.24f) else Color(0xFF0084FF).copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل الرسالة الصوتية",
+                        tint = if (isMine) Color.White else Color(0xFF4CA5FF),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    bars.forEachIndexed { idx, h ->
+                        val frac = idx.toFloat() / bars.size.toFloat()
+                        val filled = isPlayingThis && frac <= progress
+                        val animatedH = if (isPlaying && filled) (h * pulse).coerceIn(0.2f, 1f) else h
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height((26f * animatedH).dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (filled) activeBar else inactiveBar)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = ArabicTimeFormatter.formatDuration(durationSec.coerceAtLeast(1L)),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg.copy(alpha = 0.85f),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    // 1x / 1.5x / 2x speed pill
+                    Surface(
+                        onClick = {
+                            val next = VoiceNotePlayer.cycleSpeed()
+                            onSpeedChanged(next)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isMine) Color.Black.copy(alpha = 0.25f) else Color(0xFF3A3A3C),
+                        modifier = Modifier.testTag("voice_speed_$messageId")
+                    ) {
+                        Text(
+                            text = formatSpeedLabel(playbackSpeed),
+                            fontSize = 10.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = fg,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (onTranscribe != null && base64.isNotBlank()) {
+                        Surface(
+                            onClick = {
+                                if (!transcribing && transcript == null) {
+                                    transcribing = true
+                                    scope.launch {
+                                        val res = onTranscribe(base64, mime.ifBlank { "audio/mp4" })
+                                        transcribing = false
+                                        transcript = res.getOrElse { "تعذر التفريغ: ${it.localizedMessage.orEmpty()}" }
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isMine) Color.Black.copy(alpha = 0.22f) else Color(0xFF3A3A3C),
+                            modifier = Modifier.testTag("voice_transcribe_$messageId")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (transcribing) {
+                                    CircularProgressIndicator(
+                                        color = fg,
+                                        strokeWidth = 1.5.dp,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = fg, modifier = Modifier.size(11.dp))
+                                }
+                                Text(
+                                    text = if (transcribing) "جارٍ..." else if (transcript != null) "تم" else "تفريغ نصي",
+                                    fontSize = 10.sp,
+                                    color = fg,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            LinearProgressIndicator(
-                progress = { if (isPlaying) progress else 0f },
-                color = accent,
-                trackColor = track,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-            )
-            Spacer(Modifier.height(4.dp))
+
+        AnimatedVisibility(visible = !transcript.isNullOrBlank()) {
             Text(
-                text = "رسالة صوتية • ${ArabicTimeFormatter.formatDuration(durationSec.coerceAtLeast(1L))}",
-                fontFamily = JetBrainsMonoFontFamily,
-                style = MaterialTheme.typography.labelSmall,
-                color = fg.copy(alpha = 0.85f),
-                maxLines = 1
+                text = transcript.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = fg.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             )
         }
     }
@@ -357,8 +512,7 @@ fun ImageBubbleContent(
     onOpenFullscreen: (Bitmap) -> Unit
 ) {
     val bitmap = remember(base64) { MajlisMediaHelper.decodeImageBitmap(base64) }
-    val cs = MaterialTheme.colorScheme
-    val fg = if (isMine) cs.onPrimary else cs.onSurface
+    val fg = Color.White
     Column(modifier = Modifier.padding(4.dp)) {
         if (bitmap != null) {
             Image(
@@ -392,24 +546,21 @@ fun FileBubbleContent(
     isMine: Boolean
 ) {
     val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
-    val fg = if (isMine) cs.onPrimary else cs.onSurface
-    val iconTint = if (isMine) cs.onPrimary else cs.primary
+    val fg = Color.White
+    val iconTint = if (isMine) Color.White else Color(0xFF4CA5FF)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable {
-                shareReceivedFile(context, base64, fileName, mime)
-            }
+            .clickable { shareReceivedFile(context, base64, fileName, mime) }
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(iconTint.copy(alpha = 0.16f)),
+                .background(iconTint.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -462,89 +613,161 @@ private fun shareReceivedFile(context: Context, base64: String, fileName: String
     }
 }
 
+private data class AttachGridItem(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val color: Color,
+    val onClick: () -> Unit
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachMediaDialog(
     onDismiss: () -> Unit,
     onPickImage: () -> Unit,
+    onTakeCamera: (() -> Unit)? = null,
     onPickFile: () -> Unit,
     onShareLocation: (() -> Unit)? = null,
-    onOpenWatchTogether: (() -> Unit)? = null
+    onOpenWatchTogether: (() -> Unit)? = null,
+    onOpenPoll: (() -> Unit)? = null,
+    onOpenEvent: (() -> Unit)? = null,
+    onOpenWhiteboard: (() -> Unit)? = null,
+    onOpenAlbum: (() -> Unit)? = null,
+    onOpenSpinWheel: (() -> Unit)? = null,
+    onOpenCountdown: (() -> Unit)? = null,
+    onOpenTimeSlot: (() -> Unit)? = null,
+    onOpenGame: (() -> Unit)? = null,
+    spoilerArmed: Boolean = false,
+    onToggleSpoiler: (() -> Unit)? = null
 ) {
-    val cs = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = cs.surface,
-        title = { Text("إرسال مرفق", color = cs.onSurface, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AttachOptionRow(
-                    icon = Icons.Rounded.Image,
-                    title = "صورة من المعرض",
-                    subtitle = "تُضغط وتُرسل مباشرة داخل المحادثة",
-                    onClick = { onDismiss(); onPickImage() }
-                )
-                AttachOptionRow(
-                    icon = Icons.Rounded.AttachFile,
-                    title = "ملف صغير (حتى 150 KB)",
-                    subtitle = "للفيديوهات والملفات الكبيرة أرسل رابط Drive أو Cloudinary",
-                    onClick = { onDismiss(); onPickFile() }
-                )
-                if (onShareLocation != null) {
-                    AttachOptionRow(
-                        icon = Icons.Rounded.LocationOn,
-                        title = "مشاركة موقعي المباشر",
-                        subtitle = "إرسال إحداثيات موقعك لفتحها على الخريطة",
-                        onClick = { onDismiss(); onShareLocation() }
-                    )
-                }
-                if (onOpenWatchTogether != null) {
-                    AttachOptionRow(
-                        icon = Icons.Rounded.SmartDisplay,
-                        title = "المشاهدة معاً (فيديو متزامن)",
-                        subtitle = "تشغيل YouTube أو فيديو في نفس اللحظة لدى الطرفين",
-                        onClick = { onDismiss(); onOpenWatchTogether() }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إغلاق", color = cs.primary)
-            }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val items = buildList {
+        add(AttachGridItem("gallery", "المعرض", Icons.Rounded.Image, Color(0xFF0084FF)) { onDismiss(); onPickImage() })
+        if (onTakeCamera != null) {
+            add(AttachGridItem("camera", "كاميرا", Icons.Rounded.PhotoCamera, Color(0xFF22C55E)) { onDismiss(); onTakeCamera() })
         }
-    )
-}
+        add(AttachGridItem("file", "ملف", Icons.Rounded.AttachFile, Color(0xFF6366F1)) { onDismiss(); onPickFile() })
+        if (onShareLocation != null) {
+            add(AttachGridItem("location", "الموقع", Icons.Rounded.LocationOn, Color(0xFFEF4444)) { onDismiss(); onShareLocation() })
+        }
+        if (onOpenPoll != null) {
+            add(AttachGridItem("poll", "استطلاع", Icons.Rounded.Poll, Color(0xFFF59E0B)) { onDismiss(); onOpenPoll() })
+        }
+        if (onOpenEvent != null) {
+            add(AttachGridItem("event", "حدث", Icons.Rounded.Event, Color(0xFFEC4899)) { onDismiss(); onOpenEvent() })
+        }
+        if (onOpenCountdown != null) {
+            add(AttachGridItem("countdown", "عد تنازلي", Icons.Rounded.Timer, Color(0xFF06B6D4)) { onDismiss(); onOpenCountdown() })
+        }
+        if (onOpenTimeSlot != null) {
+            add(AttachGridItem("timeslot", "اقتراح موعد", Icons.Rounded.Schedule, Color(0xFF8B5CF6)) { onDismiss(); onOpenTimeSlot() })
+        }
+        if (onOpenGame != null) {
+            add(AttachGridItem("game", "لعبة", Icons.Rounded.SportsEsports, Color(0xFF3B82F6)) { onDismiss(); onOpenGame() })
+        }
+        if (onOpenWhiteboard != null) {
+            add(AttachGridItem("board", "لوحة رسم", Icons.Rounded.Draw, Color(0xFFA033FF)) { onDismiss(); onOpenWhiteboard() })
+        }
+        if (onOpenAlbum != null) {
+            add(AttachGridItem("album", "الألبوم", Icons.Rounded.Collections, Color(0xFF14B8A6)) { onDismiss(); onOpenAlbum() })
+        }
+        if (onOpenSpinWheel != null) {
+            add(AttachGridItem("wheel", "عجلة الحظ", Icons.Rounded.Casino, Color(0xFFFF6B35)) { onDismiss(); onOpenSpinWheel() })
+        }
+        if (onToggleSpoiler != null) {
+            add(
+                AttachGridItem(
+                    "spoiler",
+                    if (spoilerArmed) "مخفية ✓" else "رسالة مخفية",
+                    Icons.Rounded.VisibilityOff,
+                    if (spoilerArmed) Color(0xFF10B981) else Color(0xFF64748B)
+                ) { onToggleSpoiler(); onDismiss() }
+            )
+        }
+        if (onOpenWatchTogether != null) {
+            add(AttachGridItem("watch", "مشاهدة معاً", Icons.Rounded.SmartDisplay, Color(0xFFE11D48)) { onDismiss(); onOpenWatchTogether() })
+        }
+    }
 
-@Composable
-private fun AttachOptionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(cs.surfaceContainerHigh)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF161618),
+        contentColor = Color.White,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFF5A5A5E))
+            )
+        },
+        modifier = Modifier.testTag("attach_bottom_sheet")
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(cs.primaryContainer),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text(
+                text = "إرسال مرفق",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                textAlign = TextAlign.Center
+            )
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 310.dp)
+            ) {
+                items(items, key = { it.id }) { item ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = item.onClick)
+                            .padding(vertical = 6.dp)
+                            .testTag("attach_grid_${item.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(item.color.copy(alpha = 0.2f))
+                                .border(1.dp, item.color.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = item.color,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = item.label,
+                            color = Color(0xFFE4E6EB),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -553,8 +776,15 @@ private fun AttachOptionRow(
 fun FullscreenImageViewerDialog(
     bitmap: Bitmap,
     onDismiss: () -> Unit,
-    onExtractText: ((Bitmap) -> Unit)? = null
+    onExtractText: ((Bitmap) -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    onReply: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var dragDismissY by remember { mutableFloatStateOf(0f) }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -562,8 +792,27 @@ fun FullscreenImageViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
-                .clickable(onClick = onDismiss)
+                .background(Color.Black.copy(alpha = (0.96f - (kotlin.math.abs(dragDismissY) / 900f)).coerceIn(0.45f, 0.96f)))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                        scale = nextScale
+                        offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                    }
+                }
+                .pointerInput(scale) {
+                    if (scale <= 1.05f) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (dragDismissY > 180f) onDismiss()
+                                else dragDismissY = 0f
+                            },
+                            onVerticalDrag = { _, delta ->
+                                if (dragDismissY + delta > 0f) dragDismissY += delta
+                            }
+                        )
+                    }
+                }
         ) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
@@ -571,29 +820,15 @@ fun FullscreenImageViewerDialog(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp)
-            )
-            if (onExtractText != null) {
-                Surface(
-                    onClick = { onExtractText(bitmap) },
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 28.dp)
-                        .height(48.dp)
-                        .testTag("ocr_extract_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-                        Text("استخراج النص من الصورة (OCR)", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y + dragDismissY
                     }
-                }
-            }
+                    .padding(12.dp)
+            )
+            // Top close button
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
@@ -601,10 +836,60 @@ fun FullscreenImageViewerDialog(
                     .padding(16.dp)
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.6f))
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
             }
+            // Bottom action bar: Save to Majlis album, Forward, Reply, OCR
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = Color(0xFF1A1A22).copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 18.dp, vertical = 22.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ViewerActionChip(Icons.Rounded.Download, "حفظ") {
+                        MajlisMediaHelper.saveBitmapToMajlisAlbum(context, bitmap)
+                            .onSuccess { Toast.makeText(context, "تم الحفظ في ألبوم Majlis", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, it.localizedMessage ?: "تعذر الحفظ", Toast.LENGTH_SHORT).show() }
+                    }
+                    if (onForward != null) {
+                        ViewerActionChip(Icons.AutoMirrored.Rounded.Forward, "توجيه") {
+                            onDismiss(); onForward()
+                        }
+                    }
+                    if (onReply != null) {
+                        ViewerActionChip(Icons.Rounded.Reply, "رد") {
+                            onDismiss(); onReply()
+                        }
+                    }
+                    if (onExtractText != null) {
+                        ViewerActionChip(Icons.Rounded.DocumentScanner, "OCR") {
+                            onExtractText(bitmap)
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ViewerActionChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(18.dp))
+        Text(label, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }

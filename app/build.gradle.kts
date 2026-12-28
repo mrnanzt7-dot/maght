@@ -122,6 +122,8 @@ dependencies {
   // implementation(libs.okhttp)
   implementation(libs.play.services.location)
   implementation(libs.stream.webrtc.android)
+  implementation(libs.zego.express.video)
+  implementation(libs.zxing.core)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
