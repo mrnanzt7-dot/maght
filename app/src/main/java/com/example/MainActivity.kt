@@ -105,6 +105,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.configureAppCheck
 import com.example.calls.CallMonitorService
+import com.example.calls.InAppMessagePayload
 import com.example.calls.IncomingCallPayload
 import com.example.calls.MajlisNotificationHelper
 import com.example.calls.ScreenShareService
@@ -118,6 +119,7 @@ import com.example.data.signOutUser
 import com.example.ui.ActiveRoute
 import com.example.ui.MajlisTab
 import com.example.ui.MajlisViewModel
+import com.example.ui.components.InAppMessageBanner
 import com.example.ui.components.VoiceMiniBar
 import com.example.ui.screens.ActiveCallFullScreen
 import com.example.ui.screens.AiAssistantSheetDialog
@@ -415,6 +417,7 @@ private fun AuthenticatedMajlisApp(
     val playingProgress by com.example.data.VoiceNotePlayer.progress.collectAsStateWithLifecycle()
     val playingSpeed by com.example.data.VoiceNotePlayer.speed.collectAsStateWithLifecycle()
     var dismissedUpdateVersion by remember { mutableStateOf("") }
+    var activeInAppMessage by remember { mutableStateOf<InAppMessagePayload?>(null) }
     var miniCallOffsetX by remember { mutableFloatStateOf(24f) }
     var miniCallOffsetY by remember { mutableFloatStateOf(160f) }
 
@@ -534,7 +537,28 @@ private fun AuthenticatedMajlisApp(
 
     LaunchedEffect(viewModel) {
         VoiceEvents.openChat.collect { otherUid ->
+            activeInAppMessage = null
             viewModel.openDirectChat(otherUid)
+        }
+    }
+
+    LaunchedEffect(viewModel, isAppLocked) {
+        VoiceEvents.inAppMessage.collect { incoming ->
+            if (isAppLocked) {
+                MajlisNotificationHelper.showMessageNotification(
+                    context = context,
+                    otherUid = incoming.otherUid,
+                    senderName = incoming.senderName,
+                    messageText = incoming.messageText,
+                    senderPhotoUrl = incoming.senderPhotoUrl
+                )
+            } else if (VoiceEvents.currentlyOpenChatUid != incoming.otherUid) {
+                val cachedProfile = (profilesState as? UiState.Success)?.data?.firstOrNull { it.userId == incoming.otherUid }
+                activeInAppMessage = incoming.copy(
+                    senderName = incoming.senderName.ifBlank { cachedProfile?.displayName.orEmpty() },
+                    senderPhotoUrl = incoming.senderPhotoUrl.ifBlank { cachedProfile?.photoUrl.orEmpty() }
+                )
+            }
         }
     }
 
@@ -1503,6 +1527,24 @@ private fun AuthenticatedMajlisApp(
                 biometricEnabled = biometricEnabled,
                 onVerifyPin = { pin -> appLockManager.verifyPin(pin) },
                 onBiometricUnlocked = { appLockManager.unlockAfterBiometric() }
+            )
+        }
+
+        // Messenger-style floating in-app message banner (single card, swipe up to dismiss, inline quick reply)
+        if (!isAppLocked) {
+            InAppMessageBanner(
+                payload = activeInAppMessage,
+                onOpenChat = { msg ->
+                    activeInAppMessage = null
+                    viewModel.openDirectChat(msg.otherUid)
+                },
+                onSendQuickReply = { msg, replyText ->
+                    viewModel.sendDirectMessage(otherUid = msg.otherUid, text = replyText)
+                    viewModel.emitFeedback("تم إرسال ردك إلى ${msg.senderName}")
+                    activeInAppMessage = null
+                },
+                onDismiss = { activeInAppMessage = null },
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
     }

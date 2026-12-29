@@ -12,12 +12,25 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.provider.Settings
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
+import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
+import java.net.HttpURLConnection
+import java.net.URL
 
 object MajlisNotificationHelper {
     const val CHANNEL_INCOMING_CALLS = "majlis_incoming_calls_v1"
@@ -350,7 +363,8 @@ object MajlisNotificationHelper {
         context: Context,
         otherUid: String,
         senderName: String,
-        messageText: String
+        messageText: String,
+        senderPhotoUrl: String = ""
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context) || otherUid.isBlank()) return
@@ -416,17 +430,118 @@ object MajlisNotificationHelper {
             .setContentIntent(openPi)
 
         if (!hidePreview) {
+            val avatars = loadCircularAndBadgedAvatars(context, senderPhotoUrl, senderName)
             val senderPerson = Person.Builder()
                 .setName(senderName.ifBlank { "عضو مجلس" })
+                .apply {
+                    if (avatars.first != null) {
+                        setIcon(IconCompat.createWithBitmap(avatars.first!!))
+                    }
+                }
                 .build()
+            // Leave conversationTitle null for 1-on-1 chats to prevent duplicating sender name
             val style = NotificationCompat.MessagingStyle(senderPerson)
-                .setConversationTitle(senderName.ifBlank { "محادثة" })
                 .addMessage(messageText, System.currentTimeMillis(), senderPerson)
             builder.setStyle(style).addAction(replyAction)
+            if (avatars.second != null) {
+                builder.setLargeIcon(avatars.second)
+            }
         }
 
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.notify(notifId, builder.build())
+    }
+
+    /**
+     * Returns (circularAvatar, circularAvatarWithMajlisBadge) sized for notification icons.
+     */
+    private fun loadCircularAndBadgedAvatars(
+        context: Context,
+        photoUrl: String,
+        senderName: String
+    ): Pair<Bitmap?, Bitmap?> {
+        return try {
+            val sizePx = (64f * context.resources.displayMetrics.density).toInt().coerceIn(96, 256)
+            val rawBitmap = decodeSenderBitmap(photoUrl)
+            val circular = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val cCanvas = Canvas(circular)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            if (rawBitmap != null) {
+                val scaled = Bitmap.createScaledBitmap(rawBitmap, sizePx, sizePx, true)
+                paint.shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                cCanvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
+                paint.shader = null
+            } else {
+                paint.shader = LinearGradient(
+                    0f, 0f, sizePx.toFloat(), sizePx.toFloat(),
+                    Color.parseColor("#3B82F6"), Color.parseColor("#6366F1"),
+                    Shader.TileMode.CLAMP
+                )
+                cCanvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
+                paint.shader = null
+                paint.color = Color.WHITE
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = sizePx * 0.44f
+                paint.isFakeBoldText = true
+                val initial = senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "م"
+                val yPos = sizePx / 2f - (paint.descent() + paint.ascent()) / 2f
+                cCanvas.drawText(initial, sizePx / 2f, yPos, paint)
+            }
+
+            // Composite small Majlis app icon badge at bottom-right corner
+            val badged = circular.copy(Bitmap.Config.ARGB_8888, true)
+            val bCanvas = Canvas(badged)
+            val badgeSize = (sizePx * 0.36f).toInt()
+            val borderPx = (sizePx * 0.04f).coerceAtLeast(2f)
+            val cx = sizePx - badgeSize / 2f
+            val cy = sizePx - badgeSize / 2f
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1A1A23") }
+            bCanvas.drawCircle(cx, cy, badgeSize / 2f + borderPx, bgPaint)
+
+            val logoRaw = BitmapFactory.decodeResource(context.resources, R.drawable.majlis_app_icon_1798447189305)
+            if (logoRaw != null) {
+                val logoScaled = Bitmap.createScaledBitmap(logoRaw, badgeSize, badgeSize, true)
+                val logoCircle = Bitmap.createBitmap(badgeSize, badgeSize, Bitmap.Config.ARGB_8888)
+                val lCanvas = Canvas(logoCircle)
+                val lPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = BitmapShader(logoScaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                lCanvas.drawCircle(badgeSize / 2f, badgeSize / 2f, badgeSize / 2f, lPaint)
+                bCanvas.drawBitmap(
+                    logoCircle,
+                    null,
+                    RectF(cx - badgeSize / 2f, cy - badgeSize / 2f, cx + badgeSize / 2f, cy + badgeSize / 2f),
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
+            }
+            circular to badged
+        } catch (_: Exception) {
+            null to null
+        }
+    }
+
+    private fun decodeSenderBitmap(photoUrl: String): Bitmap? {
+        if (photoUrl.isBlank()) return null
+        return try {
+            if (photoUrl.startsWith("data:image", ignoreCase = true)) {
+                val b64 = photoUrl.substringAfter("base64,", "")
+                if (b64.isBlank()) return null
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } else if (photoUrl.startsWith("http://") || photoUrl.startsWith("https://")) {
+                val conn = (URL(photoUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    instanceFollowRedirects = true
+                }
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun showReminderNotification(

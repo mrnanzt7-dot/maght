@@ -355,6 +355,15 @@ class MajlisRepository(
         db.collection("profiles").document(uid).get().await().getString("displayName")
     }.getOrNull()
 
+    suspend fun getProfileSummary(uid: String): PublicProfile? = runCatching {
+        val doc = db.collection("profiles").document(uid).get().await()
+        PublicProfile(
+            userId = uid,
+            displayName = doc.getString("displayName").orEmpty(),
+            photoUrl = doc.getString("photoUrl").orEmpty()
+        )
+    }.getOrNull()
+
     // --- Stories ---
 
     suspend fun publishStory(
@@ -707,8 +716,31 @@ class MajlisRepository(
         Result.failure(e)
     }
 
+    private suspend fun syncDirectThreadLastMessageIfLatest(
+        threadId: String,
+        messageId: String,
+        newPreview: String,
+        currentUid: String
+    ) {
+        runCatching {
+            val threadRef = db.collection("direct_threads").document(threadId)
+            val latestSnap = threadRef.collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(1)
+                .get()
+                .await()
+            val latestDoc = latestSnap.documents.firstOrNull() ?: return
+            if (latestDoc.id != messageId) return
+            val threadSnap = threadRef.get().await()
+            if (threadSnap.exists() && threadSnap.getString("lastSenderId") == currentUid) {
+                // Only update lastMessage (keep updatedAt unchanged to avoid re-sorting or firing a notification)
+                threadRef.update(mapOf("lastMessage" to newPreview.take(180))).await()
+            }
+        }
+    }
+
     suspend fun editDirectMessage(threadId: String, messageId: String, newBody: String): Result<Unit> = try {
-        requireUserId()
+        val uid = requireUserId()
         val clean = newBody.trim().take(1500)
         require(clean.isNotEmpty()) { "الرسالة لا يمكن أن تكون فارغة" }
         db.collection("direct_threads").document(threadId)
@@ -719,6 +751,7 @@ class MajlisRepository(
                     "editedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+        syncDirectThreadLastMessageIfLatest(threadId, messageId, clean, uid)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -728,7 +761,7 @@ class MajlisRepository(
     }
 
     suspend fun unsendDirectMessage(threadId: String, messageId: String): Result<Unit> = try {
-        requireUserId()
+        val uid = requireUserId()
         db.collection("direct_threads").document(threadId)
             .collection("messages").document(messageId).update(
                 mapOf(
@@ -737,6 +770,7 @@ class MajlisRepository(
                     "editedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+        syncDirectThreadLastMessageIfLatest(threadId, messageId, "تم حذف هذه الرسالة", uid)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -746,7 +780,7 @@ class MajlisRepository(
     }
 
     suspend fun restoreDirectMessage(threadId: String, messageId: String, originalBody: String): Result<Unit> = try {
-        requireUserId()
+        val uid = requireUserId()
         val clean = originalBody.ifBlank { "رسالة" }.take(1500)
         db.collection("direct_threads").document(threadId)
             .collection("messages").document(messageId).update(
@@ -756,6 +790,7 @@ class MajlisRepository(
                     "editedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+        syncDirectThreadLastMessageIfLatest(threadId, messageId, clean, uid)
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

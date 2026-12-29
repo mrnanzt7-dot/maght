@@ -39,6 +39,9 @@ object VoiceEvents {
     private val _openChat = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val openChat = _openChat.asSharedFlow()
 
+    private val _inAppMessage = MutableSharedFlow<InAppMessagePayload>(extraBufferCapacity = 8)
+    val inAppMessage = _inAppMessage.asSharedFlow()
+
     @Volatile var currentlyOpenChatUid: String? = null
     @Volatile var isAppInForeground: Boolean = false
 
@@ -57,7 +60,20 @@ object VoiceEvents {
     fun emitOpenChat(otherUid: String) {
         _openChat.tryEmit(otherUid)
     }
+
+    fun emitInAppMessage(payload: InAppMessagePayload) {
+        _inAppMessage.tryEmit(payload)
+    }
 }
+
+data class InAppMessagePayload(
+    val id: String,
+    val otherUid: String,
+    val senderName: String,
+    val senderPhotoUrl: String,
+    val messageText: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
 
 data class IncomingCallPayload(
     val callId: String,
@@ -223,13 +239,32 @@ class CallMonitorService : Service() {
                             val fromOther = t.lastSenderId.isNotBlank() && t.lastSenderId != uid
                             val viewingThisChat = VoiceEvents.isAppInForeground && VoiceEvents.currentlyOpenChatUid == otherUid
                             if (fromOther && !viewingThisChat && t.lastMessage.isNotBlank()) {
-                                val senderName = repo.getProfileDisplayName(otherUid) ?: "رسالة جديدة"
-                                MajlisNotificationHelper.showMessageNotification(
-                                    context = applicationContext,
-                                    otherUid = otherUid,
-                                    senderName = senderName,
-                                    messageText = t.lastMessage
-                                )
+                                val senderProfile = repo.getProfileSummary(otherUid)
+                                val senderName = senderProfile?.displayName?.takeIf { it.isNotBlank() } ?: "رسالة جديدة"
+                                val senderPhotoUrl = senderProfile?.photoUrl.orEmpty()
+                                if (VoiceEvents.isAppInForeground) {
+                                    // Show only the sleek floating in-app Messenger banner (no duplicate system banner)
+                                    if (!com.example.data.FavoritesStore.isQuietMode(applicationContext)) {
+                                        VoiceEvents.emitInAppMessage(
+                                            InAppMessagePayload(
+                                                id = "${t.id}_$updatedMs",
+                                                otherUid = otherUid,
+                                                senderName = senderName,
+                                                senderPhotoUrl = senderPhotoUrl,
+                                                messageText = t.lastMessage,
+                                                timestampMillis = updatedMs
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    MajlisNotificationHelper.showMessageNotification(
+                                        context = applicationContext,
+                                        otherUid = otherUid,
+                                        senderName = senderName,
+                                        messageText = t.lastMessage,
+                                        senderPhotoUrl = senderPhotoUrl
+                                    )
+                                }
                             }
                         }
                     }
